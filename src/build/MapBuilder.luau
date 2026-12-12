@@ -41,7 +41,7 @@ local function buildGround(terrain: Terrain)
 	local tile = 160
 	for tx = -GROUND_HALF, GROUND_HALF - tile, tile do
 		for ty = -GROUND_HALF, GROUND_HALF - tile, tile do
-			local centre = toWorld(tx + tile / 2, ty + tile / 2, GROUND_Y - 8)
+			local centre = toWorld(tx + tile / 2, ty + tile / 2, GROUND_Y - 10) -- top at -2: terrain voxels round the surface up by ~2 studs
 			terrain:FillBlock(CFrame.new(centre), Vector3.new(tile * S, 16, tile * S), Enum.Material.Snow)
 		end
 	end
