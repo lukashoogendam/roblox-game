@@ -52,18 +52,53 @@ function Snowfall.Start(): () -> ()
 	flakes.Parent = cloud
 	cloud.Parent = camera
 
+	-- no snow indoors: the map marks interiors with invisible boxes carrying the attribute Indoor = true
+	local zones: { BasePart } = {}
+	local function track(d: Instance)
+		if d:IsA("BasePart") and d:GetAttribute("Indoor") == true then
+			table.insert(zones, d)
+		end
+	end
+	for _, d in workspace:GetDescendants() do
+		track(d)
+	end
+	local added = workspace.DescendantAdded:Connect(track)
+	local function indoors(p: Vector3): boolean
+		for i = #zones, 1, -1 do
+			local z = zones[i]
+			if not z.Parent then
+				table.remove(zones, i)
+				continue
+			end
+			local lp = z.CFrame:PointToObjectSpace(p)
+			local h = z.Size / 2
+			if math.abs(lp.X) <= h.X and math.abs(lp.Y) <= h.Y and math.abs(lp.Z) <= h.Z then
+				return true
+			end
+		end
+		return false
+	end
+
 	local conn = RunService.RenderStepped:Connect(function()
 		local cam = workspace.CurrentCamera
 		if cloud.Parent ~= cam then
 			cloud.Parent = cam
 		end
 		local p = cam.CFrame.Position
+		local inside = indoors(p)
+		if inside == flakes.Enabled then
+			flakes.Enabled = not inside
+			if inside then
+				flakes:Clear() -- drop flakes already falling around the camera
+			end
+		end
 		-- lead the view a little so flakes fill what the player is looking at
 		local look = cam.CFrame.LookVector
 		cloud.CFrame = CFrame.new(p.X + look.X * 15, p.Y + HEIGHT, p.Z + look.Z * 15)
 	end)
 	return function()
 		conn:Disconnect()
+		added:Disconnect()
 		cloud:Destroy()
 	end
 end
