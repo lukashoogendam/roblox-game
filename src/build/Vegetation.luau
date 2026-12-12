@@ -34,6 +34,7 @@ local BARK = Color3.fromRGB(84, 72, 62)
 local FROST = Color3.fromRGB(225, 228, 236) -- snowy twig haze
 local HEDGE = Color3.fromRGB(40, 78, 46)
 local HEDGE_H = 1.15 -- metres above the bed
+local HEDGE_ISLAND_MAX = 150 -- m²: larger kerbed beds are grass verges with mature trees, no hedge
 local HEDGE_BAND = 1.3 -- metres: hedge depth along the kerb of wide beds
 local BED_TOP = 0.6 -- studs, PlantingIsland bed top (Site)
 local CONIFER_SHARE = 0.18
@@ -47,6 +48,7 @@ local KEEP_OUT: { { number } } = {
 	{ -171, 55, 7 }, -- bridge
 	{ -99.8, 24, 11 }, -- mini court
 }
+local CARPARK = { -140, 0, 25, 130 } -- x0, x1, y0, y1 (metres): car park and its aisles
 local CARPARK_GATE: { Geo.Pt } = { { -45.6, 69.3 }, { -39.8, 65.7 } }
 
 -- ── helpers ────────────────────────────────────────────────────────────────
@@ -283,6 +285,15 @@ local function centroid(pts: { Geo.Pt }): (number, number)
 		sy += p[2]
 	end
 	return sx / #pts, sy / #pts
+end
+
+local function polyArea(pts: { Geo.Pt }): number
+	local a = 0
+	for i = 1, #pts do
+		local p, q = pts[i], pts[(i % #pts) + 1]
+		a += p[1] * q[2] - q[1] * p[2]
+	end
+	return math.abs(a) / 2
 end
 
 local function inPolys(polys: { { Geo.Pt } }, x: number, y: number): boolean
@@ -552,7 +563,15 @@ function Vegetation.Build(root: Instance, ctx: Context, islandsFolder: Instance?
 	for _, f in byKind(ctx.site, "tree") do
 		local x, y = f.c[1][1], f.c[1][2]
 		local island = chk.islandOf(x, y)
-		if island then
+		if island and polyArea(island) > HEDGE_ISLAND_MAX then
+			-- a wide grass verge with a kerb: mature trees, like the rest of the register
+			if chk.blocked(x, y, 0.4, false) then
+				counts.skipped += 1
+				continue
+			end
+			local kind = buildTree(treeFolder, x, y, "register", coniferOk(x, y))
+			counts[kind] += 1
+		elseif island then
 			if chk.blocked(x, y, 0.3, false) then
 				counts.skipped += 1
 				continue
@@ -565,21 +584,23 @@ function Vegetation.Build(root: Instance, ctx: Context, islandsFolder: Instance?
 				counts.skipped += 1
 				continue
 			end
-			local kind = buildTree(treeFolder, x, y, "register", coniferOk(x, y))
-			counts[kind] += 1
+			local inCarPark = x > CARPARK[1] and x < CARPARK[2] and y > CARPARK[3] and y < CARPARK[4]
+			if inCarPark and ctx.covers(x, y, 3) then
+				-- the young trees planted in rows along the car-park aisles (photos)
+				buildTree(treeFolder, x, y, "young", false)
+				counts.young += 1
+			else
+				local kind = buildTree(treeFolder, x, y, "register", coniferOk(x, y))
+				counts[kind] += 1
+			end
 		end
 		remember(x, y)
 	end
 
 	-- hedges on the island beds, a young tree on the larger ones that have none
 	for _, pts in chk.islands do
-		local area = 0
-		for i = 1, #pts do
-			local p, q = pts[i], pts[(i % #pts) + 1]
-			area += p[1] * q[2] - q[1] * p[2]
-		end
-		area = math.abs(area) / 2
-		if area > 150 then
+		local area = polyArea(pts)
+		if area > HEDGE_ISLAND_MAX then
 			continue -- a wide grass verge, not a hedge island
 		end
 		counts.hedgeParts += buildHedge(hedgeFolder, pts, 0.35)
