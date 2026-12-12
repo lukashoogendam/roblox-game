@@ -1,6 +1,6 @@
 --!strict
--- Client entry point: cosmetic effects, driving, the gift safe, game-mode UI (Penalties, Verstoppertje) and the
--- SVC Obby for the local player.
+-- Client entry point: cosmetic effects, driving, the gift safe, game-mode UI (Penalties, Verstoppertje,
+-- Voetbal) and the SVC Obby for the local player.
 
 local Driving = require(script.Driving)
 local GiftSafe = require(script.GiftSafe)
@@ -12,6 +12,7 @@ local Presents = require(script.Presents)
 local Kerstwinkel = require(script.Kerstwinkel)
 local Obby = require(script.Obby)
 local Verstoppertje = require(script.Verstoppertje)
+local Voetbal = require(script.Voetbal)
 
 Snowfall.Start()
 Driving.Start()
@@ -23,3 +24,4 @@ Presents.Start()
 Kerstwinkel.Start()
 Obby.Start()
 Verstoppertje.Start()
+Voetbal.Start()
