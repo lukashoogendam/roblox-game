@@ -6,3 +6,8 @@
 /*.rbxl.lock
 
 sourcemap.json
+
+# Personal content (names, messages) and third-party images: never in the public repo
+/src/build/Personal.luau
+/assets/
+tools/__pycache__/
