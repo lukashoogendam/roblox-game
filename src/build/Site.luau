@@ -290,12 +290,16 @@ local function box(
 	return part(parent, name, Vector3.new(w * S, h * S, d * S), cf * CFrame.new(0, h * S / 2, 0), color, mat)
 end
 
+-- Parked car (front = local -Z). Tagged "DrivableCar": the server's Vehicles script welds it into one body at
+-- runtime and the driver steers it through the VehicleSeat. The Body is the PrimaryPart and stays level with `cf`.
 local function car(parent: Instance, cf: CFrame, color: Color3)
 	local m = Geo.model(parent, "Car")
 	local L, W = 4.1, 1.75
-	box(m, "Body", cf * CFrame.new(0, 0.3 * S, 0), W, L, 0.7, color, Enum.Material.SmoothPlastic)
+	local body = box(m, "Body", cf * CFrame.new(0, 0.3 * S, 0), W, L, 0.7, color, Enum.Material.SmoothPlastic)
+	m.PrimaryPart = body
 	local cab = cf * CFrame.new(0, 1.0 * S, 0.25 * S)
-	box(m, "Cabin", cab, W - 0.15, 2.2, 0.5, Color3.fromRGB(40, 48, 58), Enum.Material.Glass)
+	local glass = box(m, "Cabin", cab, W - 0.15, 2.2, 0.5, Color3.fromRGB(40, 48, 58), Enum.Material.Glass)
+	glass.Transparency = 0.4 -- the driver stays visible
 	box(m, "Roof", cab * CFrame.new(0, 0.5 * S, 0), W - 0.15, 2.2, 0.06, color, Enum.Material.SmoothPlastic)
 	box(m, "RoofSnow", cab * CFrame.new(0, 0.56 * S, 0), W - 0.3, 2.0, 0.12, C.snow, Enum.Material.Snow).CanCollide =
 		false
@@ -320,6 +324,96 @@ local function car(parent: Instance, cf: CFrame, color: Color3)
 			Enum.Material.Neon
 		)
 	end
+	-- driver's seat on the left (Dutch cars), sunk into the body so the driver's head stays under the roof
+	local seat = Instance.new("VehicleSeat")
+	seat.Name = "DriverSeat"
+	seat.Size = Vector3.new(1.4, 0.2, 1.4)
+	seat.CFrame = cf * CFrame.new(-0.4 * S, 1.45, 0.15 * S)
+	seat.Anchored = true
+	seat.CanCollide = false
+	seat.Transparency = 1
+	seat.HeadsUpDisplay = false
+	seat.Parent = m
+	m:SetAttribute("Color", color)
+	m:AddTag("DrivableCar")
+end
+
+-- Blocky Dutch city bike (front = local -Z, origin on the ground between the wheels), 12 parts.
+-- Tagged "Bicycle"; the TopTube is the PrimaryPart and stays level with `cf`.
+local BIKE_COLORS = {
+	Color3.fromRGB(20, 60, 150),
+	Color3.fromRGB(190, 30, 35),
+	Color3.fromRGB(30, 30, 32),
+	Color3.fromRGB(35, 110, 70),
+	Color3.fromRGB(235, 235, 235),
+	Color3.fromRGB(240, 170, 30),
+}
+local function bicycle(parent: Instance, cf: CFrame, color: Color3)
+	local m = Geo.model(parent, "Bicycle")
+	local function tube(name: string, a: Vector3, b: Vector3, t: number, c: Color3): Part
+		local pa, pb = a * S, b * S
+		local len = (pb - pa).Magnitude
+		return part(
+			m,
+			name,
+			Vector3.new(t * S, t * S, len),
+			cf * CFrame.lookAt((pa + pb) / 2, pb),
+			c,
+			Enum.Material.SmoothPlastic
+		)
+	end
+	local tyre = Color3.fromRGB(25, 25, 25)
+	local steel = Color3.fromRGB(170, 172, 176)
+	for _, z in { -0.52, 0.52 } do
+		local wh = part(
+			m,
+			"Wheel",
+			Vector3.new(0.06 * S, 0.68 * S, 0.68 * S),
+			cf * CFrame.new(0, 0.34 * S, z * S),
+			tyre,
+			Enum.Material.SmoothPlastic
+		)
+		wh.Shape = Enum.PartType.Cylinder
+	end
+	local top = part(
+		m,
+		"TopTube",
+		Vector3.new(0.05 * S, 0.05 * S, 0.6 * S),
+		cf * CFrame.new(0, 0.78 * S, -0.11 * S),
+		color,
+		Enum.Material.SmoothPlastic
+	)
+	m.PrimaryPart = top
+	local bb = Vector3.new(0, 0.3, 0.05)
+	tube("SeatTube", bb, Vector3.new(0, 0.88, 0.2), 0.05, color)
+	tube("DownTube", bb, Vector3.new(0, 0.72, -0.42), 0.06, color)
+	tube("ChainStay", bb, Vector3.new(0, 0.34, 0.52), 0.04, color)
+	tube("SeatStay", Vector3.new(0, 0.78, 0.18), Vector3.new(0, 0.34, 0.52), 0.035, color)
+	tube("Fork", Vector3.new(0, 0.95, -0.43), Vector3.new(0, 0.34, -0.52), 0.05, steel)
+	tube("Carrier", Vector3.new(0, 0.74, 0.3), Vector3.new(0, 0.74, 0.7), 0.04, steel).Size =
+		Vector3.new(0.14 * S, 0.03 * S, 0.4 * S)
+	part(
+		m,
+		"Handlebar",
+		Vector3.new(0.58 * S, 0.04 * S, 0.04 * S),
+		cf * CFrame.new(0, 1.0 * S, -0.4 * S),
+		tyre,
+		Enum.Material.SmoothPlastic
+	)
+	local seat = Instance.new("VehicleSeat")
+	seat.Name = "Saddle"
+	seat.Size = Vector3.new(0.16 * S, 0.07 * S, 0.26 * S)
+	seat.CFrame = cf * CFrame.new(0, 0.92 * S, 0.22 * S)
+	seat.Color = tyre
+	seat.Material = Enum.Material.SmoothPlastic
+	seat.Anchored = true
+	seat.CanCollide = false
+	seat.HeadsUpDisplay = false
+	seat.TopSurface = Enum.SurfaceType.Smooth
+	seat.BottomSurface = Enum.SurfaceType.Smooth
+	seat.Parent = m
+	m:SetAttribute("Color", color)
+	m:AddTag("Bicycle")
 end
 
 -- wheelchair symbol lying flat, built from discs and bars (no image asset needed)
@@ -789,7 +883,9 @@ function Site.Build(root: Instance, site: { Feature }, opts: { pitchBoxes: { Geo
 	for _, f in byKind(site, "bike_parking") do
 		count("bikeSlab", raster(furn, "BikeParkingSlab", f.c, 1, -0.2, 0.34, CONCRETE, Enum.Material.Concrete))
 	end
-	for _, f in byKind(site, "bike_rack_row") do
+	local bikes = folder(m, "Bicycles")
+	local bikeRng = Random.new(2008)
+	for rowIndex, f in byKind(site, "bike_rack_row") do
 		local A, B = f.c[1], f.c[2]
 		local n = f.count or 8
 		local ux, uy = unit(B[1] - A[1], B[2] - A[2])
@@ -804,6 +900,16 @@ function Site.Build(root: Instance, site: { Feature }, opts: { pitchBoxes: { Geo
 			end
 			box(rm, "Top", cf * CFrame.new(0, 0.78 * S, 0), 0.05, 0.75, 0.05, WHITE, Enum.Material.Metal)
 			count("bikeRacks")
+			-- about two thirds of the racks hold a bike, leaning beside the staple
+			if (i + rowIndex) % 3 ~= 2 then
+				local flipBike = if bikeRng:NextNumber() < 0.5 then 0 else math.pi
+				bicycle(
+					bikes,
+					cf * CFrame.new(0.14 * S, 0, 0) * CFrame.Angles(0, flipBike, 0),
+					BIKE_COLORS[bikeRng:NextInteger(1, #BIKE_COLORS)]
+				)
+				count("bicycles")
+			end
 		end
 	end
 
