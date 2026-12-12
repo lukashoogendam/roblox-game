@@ -2,6 +2,8 @@
 
 Usage: python3 tools/bag_to_luau.py bag_all.json src/build/BagData.luau
 Heights are metres above local ground (b3_h_maaiveld). Footprints are local metres (see geo.py).
+A dump merged from several API pages must keep each page's transform per feature (feature.metadata.transform):
+applying the first page's transform to later pages shifts those buildings by tens of metres.
 Data: 3D BAG (3dbag.nl), CC BY 4.0.
 """
 import json
@@ -13,10 +15,12 @@ from geo import rd_to_local
 def main(src, dst):
     d = json.load(open(src))
     tr = d["metadata"]["transform"]
-    sx, sy, sz = tr["scale"]
-    tx, ty, tz = tr["translate"]
     out = []
     for f in d["features"]:
+        # API pages each carry their own vertex transform; a feature keeps its page's transform in
+        # f["metadata"]["transform"] (merged dumps), else the dump-wide one applies
+        ftr = (f.get("metadata") or {}).get("transform") or tr
+        (sx, sy, sz), (tx, ty, tz) = ftr["scale"], ftr["translate"]
         verts = [(a * sx + tx, b * sy + ty, c * sz + tz) for a, b, c in f["vertices"]]
         for oid, o in f["CityObjects"].items():
             if o["type"] != "Building":
