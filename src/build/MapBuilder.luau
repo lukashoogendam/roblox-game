@@ -2,7 +2,7 @@
 -- Builds the SVC '08 sports park into Workspace.ClubMap.
 --   data:     ClubData (OpenStreetMap: pitches, roads, water, forest, parking)
 --   options:  { bag = BagData (3D BAG buildings), personal = { boards, bannerText, logoImage },
---               mainPitchId = OSM way id, treeSpacing = metres, site = SiteData override }
+--               mainPitchId = OSM way id, treeSpacing = woodland spacing in metres, site = SiteData override }
 -- Pitch surroundings (masts, fences, dugouts, goals) come from SiteData via Grounds.
 -- Run from Studio edit mode; rebuilding replaces Workspace.ClubMap and resets Terrain.
 
@@ -12,6 +12,7 @@ local Grounds = require(script.Parent.Grounds)
 local SiteData = require(script.Parent.SiteData)
 local Houses = require(script.Parent.Houses)
 local Site = require(script.Parent.Site)
+local Vegetation = require(script.Parent.Vegetation)
 
 local S = Geo.S
 local C = Geo.COLORS
@@ -24,6 +25,7 @@ local MAP_RADIUS = 250 -- metres from origin that get detail (trees, buildings)
 local GROUND_HALF = 320 -- metres: half-size of the snowy ground square
 local RAIL_MARGIN = 2 -- metres between touchline and railing
 local CLUBHOUSE_BAG_ID = "0629100000020429"
+local CHRISTMAS_NEAR = { -111, 83 } -- metres: grass clearing at the car-park entry (search starts here)
 
 local DEFAULT_BOARDS = {
 	"SVC '08",
@@ -311,43 +313,7 @@ local function buildRoads(parent: Instance, features: { Feature }, covers: (numb
 	end
 end
 
--- ── trees ─────────────────────────────────────────────────────────────────
-
-local function buildPine(parent: Instance, x: number, y: number, scale: number, rng: Random)
-	local m = Geo.model(parent, "Pine")
-	local base = CFrame.new(toWorld(x, y, GROUND_Y)) * CFrame.Angles(0, rng:NextNumber(0, math.pi), 0)
-	local trunkH = 2.5 * scale
-	part(
-		m,
-		"Trunk",
-		Vector3.new(0.5 * S * scale, trunkH * S, 0.5 * S * scale),
-		base * CFrame.new(0, trunkH * S / 2, 0),
-		C.trunk,
-		Enum.Material.Wood
-	)
-	for i = 1, 3 do
-		local w = (4.2 - i * 1.1) * scale
-		local h = 2.2 * scale
-		local cy = (trunkH + (i - 1) * h * 0.8 + h / 2) * S
-		local layer = part(
-			m,
-			"Needles",
-			Vector3.new(w * S, h * S, w * S),
-			base * CFrame.new(0, cy, 0) * CFrame.Angles(0, math.rad(45 * i), 0),
-			C.pine,
-			Enum.Material.Grass
-		)
-		part(
-			m,
-			"Snow",
-			Vector3.new(w * S * 0.8, 0.5, w * S * 0.8),
-			layer.CFrame * CFrame.new(0, layer.Size.Y / 2 + 0.25, 0),
-			C.snow,
-			Enum.Material.Snow
-		).CanCollide =
-			false
-	end
-end
+-- ── christmas tree ──────────────────────────────────────────────────────
 
 local function buildChristmasTree(parent: Instance, x: number, y: number)
 	local m = Geo.model(parent, "ChristmasTree")
@@ -486,6 +452,7 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 		end
 	end
 	assert(mainBox and mainFrame and mainModel, "no main pitch")
+	local pitchBlockers = #blockers -- the first entries are pitches (wide margin, woodland only)
 
 	-- clubhouse + surroundings
 	local buildings = folder(root, "Buildings")
@@ -571,9 +538,56 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 	end
 	buildRoads(ground, lines, covers)
 
-	-- christmas tree at the car-park entrance, spawn on the forecourt
-	buildChristmasTree(root, club.treeSpot[1], club.treeSpot[2])
-	table.insert(blockers, { cx = club.treeSpot[1], cy = club.treeSpot[2], L = 10, W = 10, a = 0 })
+	-- vegetation context: everything built so far is a footprint to keep trees off
+	local forests = {}
+	for _, f in list("forest") do
+		if f.closed then
+			table.insert(forests, f.pts)
+		end
+	end
+	local linePts = {}
+	for _, f in lines do
+		table.insert(linePts, f.pts)
+	end
+	local siteFolder = root:FindFirstChild("Site")
+	local builtFolders: { Instance } = {}
+	for _, name in { "PitchSurroundings", "Ground", "Courts", "Buildings" } do
+		local f = root:FindFirstChild(name)
+		if f then
+			table.insert(builtFolders, f)
+		end
+	end
+	if siteFolder then
+		for _, f in siteFolder:GetChildren() do
+			if f.Name ~= "PlantingIslands" and f.Name ~= "SnowBanks" then
+				table.insert(builtFolders, f)
+			end
+		end
+	end
+	local fixed: { Geo.Box } = table.move(blockers, pitchBlockers + 1, #blockers, 1, {})
+	local vegCtx: Vegetation.Context = {
+		site = site,
+		forests = forests,
+		water = waterPolys,
+		pitchBoxes = pitchBoxes,
+		blockers = blockers,
+		fixed = fixed,
+		covers = covers,
+		lines = linePts,
+		builtFolders = builtFolders,
+		mapRadius = MAP_RADIUS,
+		spacing = opts.treeSpacing,
+	}
+	local islands = siteFolder and siteFolder:FindFirstChild("PlantingIslands")
+
+	-- christmas tree in the clearing on the grass at the car-park entry (between the access road, the
+	-- welcome sign and the first parking rows): seen on arrival, clear of paving, paths and the lane
+	local tx, ty = Vegetation.FindOpenSpot(vegCtx, islands, CHRISTMAS_NEAR[1], CHRISTMAS_NEAR[2], 3.5, 4.5)
+	buildChristmasTree(root, tx, ty)
+	local treeBox = { cx = tx, cy = ty, L = 10, W = 10, a = 0 } -- a small clearing around it
+	table.insert(blockers, treeBox)
+	table.insert(fixed, treeBox)
+	vegCtx.clearView = { tx, ty, 16 }
 	local spawn = workspace:FindFirstChildOfClass("SpawnLocation")
 	if spawn then
 		spawn.CFrame = club.spawnCFrame
@@ -586,70 +600,8 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 		end
 	end
 
-	-- forest: snowy pines on a jittered grid inside forest polygons, clear of everything else
-	local forests = {}
-	for _, f in list("forest") do
-		if f.closed then
-			table.insert(forests, f.pts)
-		end
-	end
-	local trees = folder(root, "Trees")
-	local rng = Random.new(2008)
-	local spacing = opts.treeSpacing or 11
-	local treeCount = 0
-	for gx = -MAP_RADIUS, MAP_RADIUS, spacing do
-		for gy = -MAP_RADIUS, MAP_RADIUS, spacing do
-			local x = gx + rng:NextNumber(-spacing * 0.4, spacing * 0.4)
-			local y = gy + rng:NextNumber(-spacing * 0.4, spacing * 0.4)
-			if x * x + y * y > MAP_RADIUS * MAP_RADIUS then
-				continue
-			end
-			local ok = false
-			for _, pts in forests do
-				if Geo.pointInPoly(x, y, pts) then
-					ok = true
-					break
-				end
-			end
-			if ok then
-				for _, pts in waterPolys do
-					if Geo.pointInPoly(x, y, pts) then
-						ok = false
-						break
-					end
-				end
-			end
-			if ok then
-				for _, bl in blockers do
-					if Geo.inBox(bl, x, y, 0) then
-						ok = false
-						break
-					end
-				end
-			end
-			if ok and covers(x, y, 3) then
-				ok = false
-			end
-			if ok then
-				for _, f in lines do
-					for i = 1, #f.pts - 1 do
-						local a, c = f.pts[i], f.pts[i + 1]
-						if Geo.distToSegment(x, y, a[1], a[2], c[1], c[2]) < 4 then
-							ok = false
-							break
-						end
-					end
-					if not ok then
-						break
-					end
-				end
-			end
-			if ok then
-				buildPine(trees, x, y, rng:NextNumber(1.1, 1.8), rng)
-				treeCount += 1
-			end
-		end
-	end
+	-- trees from the municipal register, woodland fill, hedges on the car-park islands
+	local vegSummary = Vegetation.Build(root, vegCtx, islands)
 
 	local parts = 0
 	for _, d in root:GetDescendants() do
@@ -658,14 +610,14 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 		end
 	end
 	return string.format(
-		"Built ClubMap: %d pitches, clubhouse, %d houses, %d trees, %d parts in %.1fs; %s; %s",
+		"Built ClubMap: %d pitches, clubhouse, %d houses, %d parts in %.1fs; %s; %s; %s",
 		#soccer,
 		houseCount,
-		treeCount,
 		parts,
 		os.clock() - started,
 		surroundings,
-		siteResult.summary
+		siteResult.summary,
+		vegSummary
 	)
 end
 
