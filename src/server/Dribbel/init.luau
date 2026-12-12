@@ -173,6 +173,7 @@ local function storeFailed(err: any)
 		string.find(msg, "StudioAccessToApisNotAllowed", 1, true)
 		or string.find(msg, "403", 1, true)
 		or string.find(msg, "must publish", 1, true)
+		or string.find(msg, "Studio access", 1, true)
 	then
 		if persist then
 			persist = false

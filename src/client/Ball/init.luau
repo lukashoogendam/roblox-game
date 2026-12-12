@@ -219,6 +219,9 @@ local function animate(name: string, len: number)
 	local track = loadTrack(name)
 	if track then
 		track:Play(0.05)
+		-- the clips are ~1 s long: squeeze them into the action's own length
+		local length = if track.Length > 0 then track.Length else 1
+		track:AdjustSpeed(length / len)
 		return
 	end
 	for i = #procs, 1, -1 do
@@ -376,7 +379,7 @@ local function kick(kind: string, power: number)
 	end
 	lastKick = now
 	local animName = if kind == "pass" then "pass" elseif kind == "lob" then "chip" else "kick"
-	animate(animName, if kind == "shoot" then 0.38 else 0.32)
+	animate(animName, if kind == "shoot" then 0.5 else 0.42)
 	if not canKickNow(b, root) then
 		return -- a swing at thin air
 	end
@@ -415,7 +418,7 @@ local function tackle()
 		dir = Ball.flatUnit(root.CFrame.LookVector)
 	end
 	inputRemote:FireServer("tackle", dir)
-	animate(if slide then "slide" else "shoulder", if slide then 0.6 else 0.3)
+	animate(if slide then "slide" else "shoulder", if slide then 0.7 else 0.3)
 	play3(WHOOSH, if slide then 0.9 else 1.3, 0.35)
 	-- a short burst forward (no ragdoll: the humanoid stays on its feet)
 	if tackleMover then

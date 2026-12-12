@@ -87,12 +87,13 @@ Ball.FULL_CHARGE = 0.9 -- seconds of holding for full power
 Ball.AUTO_RELEASE = 1.8
 Ball.ASSIST_ANGLE = math.rad(22)
 
--- Animation clips (R15). Empty = the client swings the legs procedurally.
+-- Animation clips (R15, made with Studio's animation generator). Empty = the client swings the body
+-- procedurally (only the local player sees that; clips replicate to everyone).
 Ball.ANIMS = {
-	kick = "",
-	pass = "",
-	chip = "",
-	slide = "",
+	kick = "rbxassetid://71610821063866",
+	pass = "rbxassetid://117392998248250",
+	chip = "rbxassetid://71610821063866",
+	slide = "rbxassetid://76933962980255",
 	shoulder = "",
 }
 
