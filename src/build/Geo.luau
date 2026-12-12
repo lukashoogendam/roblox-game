@@ -184,6 +184,7 @@ function Geo.label(
 	label.BackgroundTransparency = 1
 	label.Text = text
 	label.TextScaled = true
+	label.TextWrapped = true
 	label.Font = font or Enum.Font.GothamBlack
 	label.TextColor3 = textColor
 	label.Parent = gui

@@ -471,6 +471,20 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 	local boardTexts = personal.boards or DEFAULT_BOARDS
 	Props.Boards(mainModel, mainFrame, mainBox.L, mainBox.W, RAIL_MARGIN, boardTexts, clubSide, 4)
 	Props.Dugouts(mainModel, mainFrame, mainBox.W, clubSide)
+	-- club logo painted in the centre circle of the main pitch
+	if personal.logoImage then
+		local logo = part(
+			mainModel,
+			"CentreLogo",
+			Vector3.new(12 * S, 0.05, 12 * S),
+			mainFrame * CFrame.new(0, 1.04, 0) * CFrame.Angles(0, math.rad(if clubSide < 0 then 270 else 90), 0),
+			C.line
+		) -- readable from the stand
+		logo.Transparency = 1
+		logo.CanCollide = false
+		logo.CanQuery = false
+		Geo.decal(logo, Enum.NormalId.Top, personal.logoImage)
+	end
 
 	-- other sports surfaces
 	local courts = folder(root, "Courts")
