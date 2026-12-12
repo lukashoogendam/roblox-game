@@ -12,7 +12,6 @@ local ServerStorage = game:GetService("ServerStorage")
 
 local GiftSafe = {}
 
-local ALLOWED_USER_ID = 3224258289
 local MAX_WRONG = 5 -- wrong guesses in a row before a cooldown
 local COOLDOWN = 30 -- seconds
 local MIN_INTERVAL = 0.4 -- seconds between any two requests from one player
@@ -27,6 +26,7 @@ type PlayerState = { wrong: number, lockedUntil: number, lastRequest: number }
 
 local states: { [number]: PlayerState } = {}
 local opened: { [number]: boolean } = {} -- userIds that opened the safe this session
+local allowedIds: { [number]: boolean } = {} -- from Personal.safeUserIds (gitignored)
 
 local function loadSecrets(): Secrets
 	local secrets: Secrets = { safeCode = "2512", giftCardCode = "XXXX-XXXX-XXXX-XXXX", giftCardTitle = "Cadeaukaart" }
@@ -59,6 +59,13 @@ local function loadSecrets(): Secrets
 	if type(personal.giftCardTitle) == "string" and personal.giftCardTitle ~= "" then
 		secrets.giftCardTitle = personal.giftCardTitle
 	end
+	if type(personal.safeUserIds) == "table" then
+		for _, id in personal.safeUserIds do
+			if type(id) == "number" then
+				allowedIds[id] = true
+			end
+		end
+	end
 	return secrets
 end
 
@@ -66,7 +73,7 @@ local function isAllowed(player: Player): boolean
 	if RunService:IsStudio() then
 		return true -- testing in Studio
 	end
-	if player.UserId == ALLOWED_USER_ID then
+	if allowedIds[player.UserId] then
 		return true
 	end
 	return game.CreatorType == Enum.CreatorType.User and player.UserId == game.CreatorId
