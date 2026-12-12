@@ -390,7 +390,8 @@ function Site.Build(root: Instance, site: { Feature }, opts: { pitchBoxes: { Geo
 		end
 		layer = (layer + 1) % 5
 		local big = area(f.c) > 3000
-		count(name, raster(ground, name, f.c, if big then 1.5 else 1, -0.2, top + layer * 0.006, color, mat))
+		-- 0.012 stud layers: overlapping surfaces stay apart in depth (no z-fighting), all below markings (0.35)
+		count(name, raster(ground, name, f.c, if big then 1.5 else 1, -0.2, top + layer * 0.012, color, mat))
 		table.insert(surfaces, { pts = f.c, bb = bboxOf(f.c) })
 	end
 	local function closedOrOpen(f: Feature, open: Color3, openMat: Enum.Material): (Color3, Enum.Material)

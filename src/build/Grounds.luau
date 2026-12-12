@@ -526,7 +526,9 @@ function Grounds.Build(parent: Instance, site: { Feature }, pitches: { Pitch }, 
 			local depth = if kind == "spare_goal_full" then 2 else math.min(f.w or 1.5, 1.5)
 			-- f.ctr is the footprint centre: the goal line sits depth/2 towards the pitch
 			local gx, gy = x + nx * depth / 2, y + ny * depth / 2
-			local cf = Props.facing(gx, gy, groundAt(pitches, gx, gy), nx, ny)
+			-- level on the lower of goal line and back bar: a goal straddling the turf edge must not float
+			local base = math.min(groundAt(pitches, gx, gy), groundAt(pitches, gx - nx * depth, gy - ny * depth))
+			local cf = Props.facing(gx, gy, base, nx, ny)
 			Props.MobileGoal(
 				goals,
 				cf,

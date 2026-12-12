@@ -282,7 +282,7 @@ local function buildRoads(parent: Instance, features: { Feature }, covers: (numb
 				-by,
 				width,
 				0.3,
-				GROUND_Y + 0.1,
+				GROUND_Y + (if road then 0.1 else 0.08), -- paths tuck under roads where they cross
 				color,
 				if road then Enum.Material.Asphalt else Enum.Material.Ground
 			)
@@ -340,18 +340,23 @@ local function buildChristmasTree(parent: Instance, x: number, y: number)
 			C.pine,
 			Enum.Material.Grass
 		)
-		for _ = 1, 7 - i do
-			local ang = rng:NextNumber(0, math.pi * 2)
-			local ball = part(
-				m,
-				"Ornament",
-				Vector3.new(1.2, 1.2, 1.2),
-				layer.CFrame * CFrame.new(math.cos(ang) * w * 0.55, rng:NextNumber(-h / 3, 0), math.sin(ang) * w * 0.55),
-				palette[rng:NextInteger(1, #palette)],
-				Enum.Material.Neon
-			)
-			ball.Shape = Enum.PartType.Ball
-			ball.CanCollide = false
+		-- baubles on the four faces of each (square) layer so they all show
+		local perFace = if i <= 2 then 3 elseif i <= 4 then 2 else 1
+		for face = 0, 3 do
+			local faceCF = layer.CFrame * CFrame.Angles(0, face * math.pi / 2, 0)
+			for k = 1, perFace do
+				local along = ((k - 0.5) / perFace - 0.5) * w * 0.8 + rng:NextNumber(-0.6, 0.6)
+				local ball = part(
+					m,
+					"Ornament",
+					Vector3.new(1.4, 1.4, 1.4),
+					faceCF * CFrame.new(along, rng:NextNumber(-h / 5, h / 4), -w / 2 - 0.3),
+					palette[rng:NextInteger(1, #palette)],
+					Enum.Material.Neon
+				)
+				ball.Shape = Enum.PartType.Ball
+				ball.CanCollide = false
+			end
 		end
 	end
 	local star = part(
@@ -367,6 +372,45 @@ local function buildChristmasTree(parent: Instance, x: number, y: number)
 	glow.Range = 24
 	glow.Brightness = 2
 	glow.Parent = star
+end
+
+-- ── performance pass ──────────────────────────────────────────────────────
+-- The map is static scenery: nothing listens for touches, small or flat parts add shadow-map work
+-- without a visible shadow, and tiny decor (bulbs, baubles, chains) need no collision or queries.
+
+local function optimise(root: Instance): string
+	local touch, shadow, collide, query = 0, 0, 0, 0
+	for _, d in root:GetDescendants() do
+		if not d:IsA("BasePart") then
+			continue
+		end
+		local keep = d.Name == "GoalZone" -- reserved for goal detection
+		if d.CanTouch and not keep then
+			d.CanTouch = false
+			touch += 1
+		end
+		local sz = d.Size
+		local maxDim = math.max(sz.X, sz.Y, sz.Z)
+		local _, _, _, _, _, _, r10, r11, r12 = d.CFrame:GetComponents()
+		local height = math.abs(r10) * sz.X + math.abs(r11) * sz.Y + math.abs(r12) * sz.Z
+		local top = d.Position.Y + height / 2
+		local flatOnGround = height < 0.8 and top < 1.6
+		if
+			d.CastShadow and (maxDim < 2 or flatOnGround or d.Transparency > 0.5 or d.Material == Enum.Material.Neon)
+		then
+			d.CastShadow = false
+			shadow += 1
+		end
+		if d.CanCollide and maxDim < 1 then
+			d.CanCollide = false
+			collide += 1
+		end
+		if not d.CanCollide and d.CanQuery and not keep then
+			d.CanQuery = false
+			query += 1
+		end
+	end
+	return string.format("perf: -%d touch, -%d shadow, -%d collide, -%d query", touch, shadow, collide, query)
 end
 
 -- ── entry point ───────────────────────────────────────────────────────────
@@ -602,6 +646,7 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 
 	-- trees from the municipal register, woodland fill, hedges on the car-park islands
 	local vegSummary = Vegetation.Build(root, vegCtx, islands)
+	local perfSummary = optimise(root)
 
 	local parts = 0
 	for _, d in root:GetDescendants() do
@@ -610,14 +655,15 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 		end
 	end
 	return string.format(
-		"Built ClubMap: %d pitches, clubhouse, %d houses, %d parts in %.1fs; %s; %s; %s",
+		"Built ClubMap: %d pitches, clubhouse, %d houses, %d parts in %.1fs; %s; %s; %s; %s",
 		#soccer,
 		houseCount,
 		parts,
 		os.clock() - started,
 		surroundings,
 		siteResult.summary,
-		vegSummary
+		vegSummary,
+		perfSummary
 	)
 end
 

@@ -1,1 +1,2 @@
-print("Hello world, from server!")
+--!strict
+-- Server entry point. The map is built at edit time (ServerStorage.Build); nothing runs here yet.

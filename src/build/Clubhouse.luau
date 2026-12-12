@@ -1120,8 +1120,8 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 	part(
 		pg,
 		"Rubber",
-		Vector3.new(11 * S, 0.3, 11 * S),
-		pgCF * CFrame.new(0, 0.15, 0),
+		Vector3.new(11 * S, 0.45, 11 * S), -- top at 0.45: clear of the forecourt paving (0.36)
+		pgCF * CFrame.new(0, 0.225, 0),
 		Color3.fromRGB(70, 140, 100),
 		Enum.Material.Rubber
 	)
@@ -1138,8 +1138,8 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 			part(
 				pg,
 				"TowerPost",
-				Vector3.new(0.25 * S, 2.8 * S, 0.25 * S),
-				pgCF * CFrame.new((-2 + dx * 0.9) * S, 1.4 * S, dz * 0.9 * S),
+				Vector3.new(0.25 * S, 3.6 * S, 0.25 * S), -- tall enough to stand under the roof
+				pgCF * CFrame.new((-2 + dx * 0.9) * S, 1.8 * S, dz * 0.9 * S),
 				Color3.fromRGB(60, 120, 220),
 				Enum.Material.Plastic
 			)
@@ -1149,7 +1149,7 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 		pg,
 		"TowerRoof",
 		Vector3.new(2.4 * S, 0.8 * S, 1.2 * S),
-		pgCF * CFrame.new(-2 * S, 3.2 * S, -0.6 * S),
+		pgCF * CFrame.new(-2 * S, 4 * S, -0.6 * S),
 		Color3.fromRGB(255, 200, 40),
 		Enum.Material.Plastic
 	)
@@ -1157,7 +1157,7 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 		pg,
 		"TowerRoof",
 		Vector3.new(2.4 * S, 0.8 * S, 1.2 * S),
-		pgCF * CFrame.new(-2 * S, 3.2 * S, 0.6 * S) * CFrame.Angles(0, math.pi, 0),
+		pgCF * CFrame.new(-2 * S, 4 * S, 0.6 * S) * CFrame.Angles(0, math.pi, 0),
 		Color3.fromRGB(255, 200, 40),
 		Enum.Material.Plastic
 	)
@@ -1170,6 +1170,19 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 		Enum.Material.Plastic
 	)
 	slide:SetAttribute("Fun", true)
+	-- steps up to the deck on the side away from the slide (rise ~0.7 stud: walkable)
+	local deckTop = 1.65 * S
+	for k = 1, 6 do
+		local h = deckTop * k / 7
+		part(
+			pg,
+			"TowerStep",
+			Vector3.new(0.3 * S, h, 1.2 * S),
+			pgCF * CFrame.new((-3 - (6.5 - k) * 0.3) * S, h / 2, 0),
+			Color3.fromRGB(60, 120, 220),
+			Enum.Material.Plastic
+		)
+	end
 	for _, dz in { -1.2, 1.2 } do
 		part(
 			pg,
@@ -1196,6 +1209,18 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 		Color3.fromRGB(230, 60, 50),
 		Enum.Material.Plastic
 	)
+	-- chains from the seat up to the bar
+	for _, dz in { -0.35, 0.35 } do
+		local chain = part(
+			pg,
+			"SwingChain",
+			Vector3.new(0.04 * S, 1.75 * S, 0.04 * S),
+			pgCF * CFrame.new(3 * S, 1.425 * S, dz * S),
+			Color3.fromRGB(150, 150, 155),
+			Enum.Material.Metal
+		)
+		chain.CanCollide = false
+	end
 	-- paved circle
 	local ringCF = worldAt(PAVED_CIRCLE[1], PAVED_CIRCLE[2], 0)
 	for i = 0, 23 do
