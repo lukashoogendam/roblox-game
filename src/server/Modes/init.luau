@@ -17,6 +17,8 @@
 --     start = function(ctx) ... end,        -- runs in its own thread; may yield
 --     stop = function(ctx) ... end,         -- optional; called once when the mode ends (any reason)
 --     onPlayerLeft = function(ctx, player) end, -- optional; a participant left the server / opted out
+--     onSignup = function(joined) end,      -- optional; the sign-up list changed (also {} when it closes)
+--     onSignupRequest = function(player, arg, isHost, joined) end, -- optional; ModeRequest("signup", arg)
 --   }
 -- It is registered automatically (ModuleScripts here that do not look like a mode are ignored).
 -- When it starts, every participant is taken out of vehicle seats and the free-play Obby, and gets the
@@ -72,6 +74,8 @@ export type Mode = {
 	start: (ctx: Ctx) -> (),
 	stop: ((ctx: Ctx) -> ())?,
 	onPlayerLeft: ((ctx: Ctx, p: Player) -> ())?,
+	onSignup: ((joined: { Player }) -> ())?,
+	onSignupRequest: ((p: Player, arg: any, isHost: boolean, joined: { Player }) -> ())?,
 }
 
 local ModeManager = {}
@@ -176,9 +180,23 @@ local function tell(p: Player, text: string)
 	end
 end
 
+-- tell the mode in sign-up that its list changed
+local function signupChanged(mode: Mode?, list: { Player })
+	local hook = mode and mode.onSignup
+	if hook then
+		local ok, err = pcall(hook, list)
+		if not ok then
+			warn("Mode " .. (mode :: Mode).id .. " onSignup failed:", err)
+		end
+	end
+end
+
 local function backToLobby(token: number)
 	if token ~= phaseToken then
 		return
+	end
+	if state == STATE.Signup then
+		signupChanged(current, {})
 	end
 	for _, p in joined do
 		setJoined(p, false)
@@ -325,6 +343,7 @@ function ModeManager.pick(p: Player?, id: string): (boolean, string?)
 	set("Results", "")
 	set("Joined", 0)
 	enter(STATE.Signup, mode, ModeShared.SIGNUP_SECONDS)
+	signupChanged(mode, joined)
 	ModeManager.announce(
 		string.format("Aandacht aub! Over %d seconden begint: %s!", ModeShared.SIGNUP_SECONDS, mode.name)
 	)
@@ -353,6 +372,7 @@ local function join(p: Player)
 	setJoined(p, true)
 	set("Joined", #joined)
 	tell(p, "Je doet mee! Even wachten op de aftrap...")
+	signupChanged(current, joined)
 	-- everybody in: no need to wait for the full countdown
 	if #joined >= #Players:GetPlayers() and #joined >= current.minPlayers then
 		local remaining = (stateFolder:GetAttribute("EndsAt") :: number) - workspace:GetServerTimeNow()
@@ -373,6 +393,7 @@ local function drop(p: Player)
 	setJoined(p, false)
 	if state == STATE.Signup then
 		set("Joined", #joined)
+		signupChanged(current, joined)
 	elseif state == STATE.Running and ctx then
 		local c = ctx
 		local j = table.find(c.participants, p)
@@ -441,6 +462,12 @@ local function onRequest(p: Player, action: any, arg: any)
 		end
 	elseif action == "stop" then
 		ModeManager.stop(p)
+	elseif action == "signup" and state == STATE.Signup and current and current.onSignupRequest then
+		local mode = current :: Mode
+		local ok, err = pcall(mode.onSignupRequest :: any, p, arg, Hosts.isHost(p), joined)
+		if not ok then
+			warn("Mode " .. mode.id .. " onSignupRequest failed:", err)
+		end
 	end
 end
 

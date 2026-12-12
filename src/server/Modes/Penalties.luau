@@ -34,7 +34,7 @@ local GREEN_LOW, GREEN_HIGH = 0.55, 0.85
 local SKILL = { 0.3, 0.36, 0.42, 0.48, 0.54, 0.6 }
 local MEDALS = { "🥇", "🥈", "🥉" }
 
--- goals to use, in order of preference (pitch 1 is for "Rondje om het veld")
+-- goals to use, in order of preference (pitch 1 is for the Wedstrijd)
 local PREFERRED = {
 	{ "Pitch2", "GoalEast" },
 	{ "Pitch3", "GoalEast" },

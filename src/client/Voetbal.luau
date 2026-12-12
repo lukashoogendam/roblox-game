@@ -1,12 +1,12 @@
 --!strict
--- Client side of "Wedstrijd op veld 1" (server: src/server/Modes/Voetbal.luau):
+-- Client side of "Wedstrijd op veld 1" (server: src/server/Modes/Voetbal.luau). The ball controls themselves (dribble,
+-- schiet, pass, lob, sprint, tackel) are the shared ball controller in src/client/Ball.
+--   * during sign-up: the team preview (SVC / Kerst-FC); the host can tap a name to swap that player, or shuffle
 --   * score bar under the status pill: SVC  2 - 1  Kerst-FC with the match clock (and "Gouden goal!")
---   * a big SCHIET button and a smaller LOB button; hold longer = harder (power bar). Keyboard F / left click,
---     Q for a lob; gamepad R2, L2 for a lob. One InputContext, only enabled while you play
---   * the kick goes where the camera looks; the server adds a little aim assist towards the goal
---   * "GOAAAL!" with confetti, a cheering crowd and the scorer's name; kick-off countdown; out / corner texts
---   * a gold "SCOOR HIER" sign over the goal you attack
+--   * "GOAAAL!" with confetti, a cheering crowd, a camera shake and the scorer's name; kick-off countdown;
+--     out / corner texts; a gold "SCOOR HIER" sign over the goal you attack
 
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -15,6 +15,7 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 local ModeShared = require(ReplicatedStorage.Shared.ModeShared)
+local BallClient = require(script.Parent.Ball)
 local UiSound = require(script.Parent.UiSound)
 
 local C = ModeShared.COLORS
@@ -22,16 +23,13 @@ local TEAM_COLOR = { C.red, C.green }
 local TEAM_NAMES = { "SVC", "Kerst-FC" }
 
 local CHEER = "rbxassetid://117750774203463" -- "crowd-cheering" from the Creator Store (also used by Penalties)
-local KICK = "rbxasset://sounds/action_jump_land.mp3" -- ships with the client
-local FULL_CHARGE = 1.0 -- seconds of holding for a full-power kick
-local AUTO_KICK = 2.0 -- held this long: kick anyway
 local SPLASH_RANGE = 300 -- non-players this close to a goal also see the celebration
 
 local Voetbal = {}
 
 local player = Players.LocalPlayer
 local stateFolder: Folder
-local inputRemote: RemoteEvent
+local modeRequest: RemoteEvent
 local gui: ScreenGui
 
 local scoreBar: Frame
@@ -39,17 +37,13 @@ local scoreA: TextLabel
 local scoreB: TextLabel
 local clockLabel: TextLabel
 local teamLabel: TextLabel
-local shootButton: TextButton
-local lobButton: TextButton
-local powerBar: Frame
-local powerFill: Frame
 local splashHolder: Frame
 local hintLabel: TextLabel
-local inputContext: InputContext? = nil
-
-local charging = false
-local chargeLob = false
-local chargeStart = 0
+local signupPanel: Frame
+local signupCols: { Frame } = {}
+local signupHint: TextLabel
+local shuffleButton: TextButton
+local lastTeamsJson = ""
 local signPart: Part? = nil
 local hintUntil = 0
 
@@ -82,31 +76,6 @@ local function label(parent: Instance, props: { [string]: any }): TextLabel
 		base[k] = v
 	end
 	return new("TextLabel", base, parent)
-end
-
-local function button(parent: Instance, text: string, color: Color3, props: { [string]: any }): TextButton
-	local base: { [string]: any } = {
-		BackgroundColor3 = color,
-		Text = text,
-		TextScaled = true,
-		Font = Enum.Font.GothamBlack,
-		TextColor3 = C.white,
-		AutoButtonColor = true,
-	}
-	for k, v in props do
-		base[k] = v
-	end
-	local b = new("TextButton", base, parent)
-	round(b)
-	new("UIPadding", {
-		PaddingTop = UDim.new(0.22, 0),
-		PaddingBottom = UDim.new(0.22, 0),
-		PaddingLeft = UDim.new(0.12, 0),
-		PaddingRight = UDim.new(0.12, 0),
-	}, b)
-	new("UIStroke", { Color = C.white, Thickness = 4, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, b)
-	new("UIScale", { Scale = 1 }, b)
-	return b
 end
 
 local function pop(obj: GuiObject, from: number)
@@ -290,125 +259,14 @@ local function makeSign(pos: Vector3)
 	signPart = p
 end
 
--- ── kicking ───────────────────────────────────────────────────────────────
-
-local function power(): number
-	return math.clamp((os.clock() - chargeStart) / FULL_CHARGE, 0, 1)
-end
-
-local function beginCharge(lob: boolean)
-	if not playing() or charging then
-		return
-	end
-	charging = true
-	chargeLob = lob
-	chargeStart = os.clock()
-end
-
-local function release()
-	if not charging then
-		return
-	end
-	charging = false
-	local cam = workspace.CurrentCamera
-	local look = if cam then cam.CFrame.LookVector else Vector3.new(0, 0, -1)
-	local dir = Vector3.new(look.X, 0, look.Z)
-	if dir.Magnitude < 0.05 then
-		local char = player.Character
-		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		dir = if hrp and hrp:IsA("BasePart") then hrp.CFrame.LookVector else Vector3.new(0, 0, -1)
-	end
-	-- a quick tap is a gentle pass, holding makes it a shot
-	local p = 0.15 + 0.85 * power()
-	inputRemote:FireServer("kick", dir.Unit, p, chargeLob)
-end
-
-local function onAction(lob: boolean, down: boolean)
-	if down then
-		beginCharge(lob)
-	elseif chargeLob == lob then
-		release()
-	end
-end
-
-local function buildInput()
-	local ok, err = pcall(function()
-		local ctx = Instance.new("InputContext")
-		ctx.Name = "VoetbalTrap"
-		ctx.Priority = 1300
-		ctx.Sink = false
-		ctx.Enabled = false
-		local function action(name: string, keys: { string }, uiButton: GuiButton, lob: boolean)
-			local a = Instance.new("InputAction")
-			a.Name = name
-			a.Parent = ctx
-			for _, key in keys do
-				pcall(function()
-					local b = Instance.new("InputBinding")
-					b.KeyCode = (Enum.KeyCode :: any)[key]
-					b.Parent = a
-				end)
-			end
-			local ub = Instance.new("InputBinding")
-			ub.UIButton = uiButton
-			ub.Parent = a
-			a.StateChanged:Connect(function(state: any)
-				onAction(lob, state == true)
-			end)
-		end
-		action("Schiet", { "F", "MouseLeftButton", "ButtonR2" }, shootButton, false)
-		action("Lob", { "Q", "ButtonL2" }, lobButton, true)
-		ctx.Parent = gui
-		inputContext = ctx
-	end)
-	if not ok then
-		warn("Voetbal: InputContext unavailable, using buttons + UserInputService fallback:", err)
-		shootButton.MouseButton1Down:Connect(function()
-			onAction(false, true)
-		end)
-		shootButton.MouseButton1Up:Connect(function()
-			onAction(false, false)
-		end)
-		lobButton.MouseButton1Down:Connect(function()
-			onAction(true, true)
-		end)
-		lobButton.MouseButton1Up:Connect(function()
-			onAction(true, false)
-		end)
-		local function isShoot(input: InputObject, processed: boolean): boolean
-			local k = input.KeyCode
-			return k == Enum.KeyCode.F
-				or k == Enum.KeyCode.ButtonR2
-				or (not processed and input.UserInputType == Enum.UserInputType.MouseButton1)
-		end
-		local function isLob(input: InputObject): boolean
-			return input.KeyCode == Enum.KeyCode.Q or input.KeyCode == Enum.KeyCode.ButtonL2
-		end
-		UserInputService.InputBegan:Connect(function(input, processed)
-			if isShoot(input, processed) then
-				onAction(false, true)
-			elseif isLob(input) then
-				onAction(true, true)
-			end
-		end)
-		UserInputService.InputEnded:Connect(function(input, processed)
-			if isShoot(input, processed) then
-				onAction(false, false)
-			elseif isLob(input) then
-				onAction(true, false)
-			end
-		end)
-	end
-end
-
 local function controlsHint(): string
 	local pref = UserInputService.PreferredInput
 	if pref == Enum.PreferredInput.Touch then
-		return "Loop tegen de bal om te dribbelen. Houd SCHIET ingedrukt voor een harde trap!"
+		return "Loop tegen de bal om hem te pakken. Houd SCHIET ingedrukt voor een harde trap, PASS naar je maatje!"
 	elseif pref == Enum.PreferredInput.Gamepad then
-		return "Loop tegen de bal om te dribbelen. Houd R2 in voor een harde trap, L2 = lob!"
+		return "Loop tegen de bal om hem te pakken. Houd R2 in voor een harde trap, X = pass, B = tackel!"
 	end
-	return "Loop tegen de bal om te dribbelen. Houd F of de muis in voor een harde trap, Q = lob!"
+	return "Loop tegen de bal om hem te pakken. Houd F of de muis in om te schieten, E = pass, R = tackel!"
 end
 
 -- ── UI ────────────────────────────────────────────────────────────────────
@@ -479,32 +337,6 @@ local function buildUi()
 	})
 	new("UIStroke", { Color = C.navy, Thickness = 3 }, hintLabel)
 
-	-- kick buttons, bottom right (above the jump button area on phones)
-	shootButton = button(gui, "⚽ SCHIET", C.red, {
-		Size = UDim2.fromOffset(150, 150),
-		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -24, 1, -190),
-	})
-	lobButton = button(gui, "⤴ LOB", C.navyLight, {
-		Size = UDim2.fromOffset(96, 96),
-		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -190, 1, -200),
-	})
-	powerBar = new("Frame", {
-		Size = UDim2.fromOffset(150, 18),
-		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -24, 1, -352),
-		BackgroundColor3 = C.navy,
-		Visible = false,
-	}, gui)
-	round(powerBar, 9)
-	new("UIStroke", { Color = C.white, Thickness = 2 }, powerBar)
-	powerFill = new("Frame", {
-		Size = UDim2.fromScale(0, 1),
-		BackgroundColor3 = C.gold,
-	}, powerBar)
-	round(powerFill, 9)
-
 	splashHolder = new("Frame", {
 		Size = UDim2.fromScale(0.8, 0.3),
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -513,6 +345,137 @@ local function buildUi()
 		ZIndex = 20,
 	}, gui)
 	new("UISizeConstraint", { MaxSize = Vector2.new(900, 280) }, splashHolder)
+end
+
+-- ── sign-up: team preview ────────────────────────────────────────────────
+
+local function isHost(): boolean
+	return player:GetAttribute("IsHost") == true
+end
+
+local function buildSignup()
+	local sg = new("ScreenGui", {
+		Name = "VoetbalTeams",
+		ResetOnSpawn = false,
+		IgnoreGuiInset = true,
+		DisplayOrder = 4,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	}, player:WaitForChild("PlayerGui"))
+	signupPanel = new("Frame", {
+		Size = UDim2.fromOffset(440, 190),
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 132),
+		BackgroundColor3 = C.navy,
+		BackgroundTransparency = 0.08,
+		Visible = false,
+	}, sg)
+	round(signupPanel, 18)
+	new("UIStroke", { Color = C.white, Thickness = 2, Transparency = 0.2 }, signupPanel)
+	label(signupPanel, {
+		Size = UDim2.new(1, -20, 0, 26),
+		Position = UDim2.fromOffset(10, 6),
+		Text = "⚽ De teams",
+		TextColor3 = C.gold,
+	})
+	for t = 1, 2 do
+		local col = new("Frame", {
+			Size = UDim2.new(0.5, -15, 1, -78),
+			Position = UDim2.new(if t == 1 then 0 else 0.5, if t == 1 then 10 else 5, 0, 36),
+			BackgroundColor3 = TEAM_COLOR[t],
+			BackgroundTransparency = 0.15,
+		}, signupPanel)
+		round(col, 12)
+		label(col, {
+			Size = UDim2.new(1, -10, 0, 22),
+			Position = UDim2.fromOffset(5, 3),
+			Text = TEAM_NAMES[t],
+		})
+		local list = new("Frame", {
+			Name = "List",
+			Size = UDim2.new(1, -10, 1, -30),
+			Position = UDim2.fromOffset(5, 27),
+			BackgroundTransparency = 1,
+		}, col)
+		new("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+		signupCols[t] = list
+	end
+	signupHint = label(signupPanel, {
+		Size = UDim2.new(1, -150, 0, 30),
+		Position = UDim2.new(0, 12, 1, -36),
+		Text = "",
+		Font = Enum.Font.GothamBold,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	shuffleButton = new("TextButton", {
+		Size = UDim2.fromOffset(124, 32),
+		Position = UDim2.new(1, -134, 1, -38),
+		BackgroundColor3 = C.red,
+		Text = "🔀 Hussel",
+		TextScaled = true,
+		Font = Enum.Font.GothamBlack,
+		TextColor3 = C.white,
+	}, signupPanel)
+	round(shuffleButton, 16)
+	shuffleButton.Activated:Connect(function()
+		modeRequest:FireServer("signup", { op = "shuffle" })
+		UiSound.chime(1.4, 0.4)
+	end)
+end
+
+local function updateSignup()
+	local show = stateFolder:GetAttribute("State") == ModeShared.STATE.Signup
+		and stateFolder:GetAttribute("ModeId") == "voetbal"
+		and (player:GetAttribute("ModeJoined") == true or isHost())
+	local json = stateFolder:GetAttribute("VoetbalTeams")
+	if not show or type(json) ~= "string" then
+		signupPanel.Visible = false
+		lastTeamsJson = ""
+		return
+	end
+	signupPanel.Visible = true
+	local host = isHost()
+	shuffleButton.Visible = host
+	signupHint.Text = if host then "Tik op een naam om te wisselen" else "De scheidsrechter kan de teams wisselen"
+	local key = json .. (if host then "H" else "")
+	if key == lastTeamsJson then
+		return
+	end
+	lastTeamsJson = key
+	local ok, teams = pcall(function()
+		return HttpService:JSONDecode(json)
+	end)
+	if not ok or type(teams) ~= "table" then
+		return
+	end
+	for t = 1, 2 do
+		local list = signupCols[t]
+		for _, c in list:GetChildren() do
+			if c:IsA("GuiObject") then
+				c:Destroy()
+			end
+		end
+		for i, e in teams[t] or {} do
+			local me = e.id == player.UserId
+			local b = new("TextButton", {
+				Size = UDim2.new(1, 0, 0, 22),
+				LayoutOrder = i,
+				BackgroundColor3 = if me then C.gold else C.white,
+				BackgroundTransparency = if me then 0.1 else 0.8,
+				Text = (if host then "↔ " else "") .. tostring(e.name) .. (if me then " (jij)" else ""),
+				TextScaled = true,
+				Font = Enum.Font.GothamBold,
+				TextColor3 = if me then C.navy else C.white,
+				AutoButtonColor = host,
+			}, list)
+			round(b, 8)
+			if host then
+				b.Activated:Connect(function()
+					modeRequest:FireServer("signup", { op = "swap", id = e.id })
+					UiSound.chime(1.2, 0.4)
+				end)
+			end
+		end
+	end
 end
 
 -- ── updates ───────────────────────────────────────────────────────────────
@@ -524,14 +487,8 @@ local function update()
 	if gui.Enabled ~= on then
 		gui.Enabled = on
 		if not on then
-			charging = false
 			clearSign()
 		end
-	end
-	local ctx = inputContext
-	local live = on and stateFolder:GetAttribute("VoetbalFase") ~= "einde"
-	if ctx and ctx.Enabled ~= live then
-		ctx.Enabled = live
 	end
 	if not on then
 		return
@@ -559,29 +516,6 @@ local function update()
 		if hasBall then "  •  ⚽ Jij hebt de bal!" else ""
 	)
 	teamLabel.TextColor3 = if hasBall then C.gold else C.white
-	shootButton.BackgroundColor3 = if hasBall then C.green else C.red
-	-- charging
-	powerBar.Visible = charging
-	if charging then
-		local p = power()
-		powerFill.Size = UDim2.fromScale(p, 1)
-		powerFill.BackgroundColor3 = if p > 0.85 then C.red elseif p > 0.45 then C.gold else C.white
-		local btn = if chargeLob then lobButton else shootButton
-		local sc = btn:FindFirstChildOfClass("UIScale")
-		if sc then
-			sc.Scale = 1 + 0.12 * p
-		end
-		if os.clock() - chargeStart > AUTO_KICK then
-			release()
-		end
-	else
-		for _, btn in { shootButton, lobButton } do
-			local sc = btn:FindFirstChildOfClass("UIScale")
-			if sc and sc.Scale ~= 1 then
-				sc.Scale = 1
-			end
-		end
-	end
 	hintLabel.Visible = os.clock() < hintUntil
 end
 
@@ -644,12 +578,10 @@ local function onEvent(kind: string, data: any)
 		confetti()
 		playSound(CHEER, 1, if mine or not myTeam() then 0.9 else 0.5, 2.6)
 		fanfare()
+		BallClient.shake(if mine then 1.6 else 1, 0.9)
 	elseif kind == "out" then
 		splash(tostring(data.text or "Uit!"), nil, C.navyLight, 1.4, false)
 		whistle(1)
-	elseif kind == "kick" then
-		local p = tonumber(data.power) or 0.5
-		playSound(KICK, 1.3 - p * 0.4, 0.4 + p * 0.5, nil)
 	elseif kind == "end" then
 		splash(tostring(data.text or "Fluitsignaal!"), "Goed gespeeld allemaal!", C.gold, 2.8, true)
 		whistle(3)
@@ -658,7 +590,6 @@ local function onEvent(kind: string, data: any)
 			fanfare()
 		end
 	elseif kind == "done" then
-		charging = false
 		clearSign()
 		gui.Enabled = false
 	end
@@ -667,10 +598,10 @@ end
 function Voetbal.Start()
 	stateFolder = ReplicatedStorage:WaitForChild(ModeShared.STATE_FOLDER) :: Folder
 	local remotes = ReplicatedStorage:WaitForChild(ModeShared.REMOTES_FOLDER)
-	inputRemote = remotes:WaitForChild("VoetbalInput") :: RemoteEvent
+	modeRequest = remotes:WaitForChild("ModeRequest") :: RemoteEvent
 	local eventRemote = remotes:WaitForChild("VoetbalEvent") :: RemoteEvent
 	buildUi()
-	buildInput()
+	buildSignup()
 	eventRemote.OnClientEvent:Connect(function(kind: string, data: any)
 		if type(data) ~= "table" then
 			return
@@ -685,6 +616,7 @@ function Voetbal.Start()
 		if gui.Enabled or myTeam() ~= nil then
 			update()
 		end
+		updateSignup()
 	end)
 end
 

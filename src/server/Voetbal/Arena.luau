@@ -1,6 +1,7 @@
 --!strict
 -- Builds the temporary playing area of "Wedstrijd op veld 1" in the middle of pitch 1: white lines, a centre
--- circle, corner flags, two youth goals (with a GoalZone each, like the map's goals) and the ball.
+-- circle, corner flags and two youth goals (with a GoalZone each, like the map's goals). The ball comes from
+-- src/server/Ball.
 -- Everything goes into one Folder that the mode hands to its janitor.
 
 local Arena = {}
@@ -11,7 +12,6 @@ local GOAL_W = 6 * S -- a bit wider than a real youth goal (5 m): more goals, mo
 local GOAL_H = 2.2 * S
 local GOAL_D = 1.6 * S
 local POST = 0.45
-Arena.BALL_SIZE = 2.2
 Arena.GOAL_HALF_W = GOAL_W / 2 - POST / 2
 Arena.GOAL_H = GOAL_H
 Arena.CIRCLE_R = 5 * S
@@ -34,7 +34,6 @@ export type Built = {
 	halfL: number,
 	halfW: number,
 	goals: { [number]: Goal }, -- by side (-1 / 1)
-	ball: Part,
 }
 
 local function part(parent: Instance, name: string, size: Vector3, cf: CFrame, color: Color3, mat: Enum.Material?): Part
@@ -185,80 +184,6 @@ local function flag(parent: Instance, frame: CFrame, x: number, z: number, color
 	)
 end
 
-function Arena.ball(parent: Instance, cf: CFrame): Part
-	local d = Arena.BALL_SIZE
-	local ball = Instance.new("Part")
-	ball.Name = "Voetbal"
-	ball.Shape = Enum.PartType.Ball
-	ball.Size = Vector3.new(d, d, d)
-	ball.Color = WHITE
-	ball.Material = Enum.Material.SmoothPlastic
-	ball.CFrame = cf
-	ball.Anchored = false
-	ball.CanCollide = true
-	ball.CanQuery = false
-	ball.CanTouch = false
-	ball.CustomPhysicalProperties = PhysicalProperties.new(0.3, 0.4, 0.55, 1, 1)
-	-- black patches so the spin shows
-	for i, rot in { CFrame.identity, CFrame.Angles(0, 0, math.pi / 2), CFrame.Angles(math.pi / 2, 0, 0) } do
-		local band = Instance.new("Part")
-		band.Name = "Band" .. i
-		band.Shape = Enum.PartType.Cylinder
-		band.Size = Vector3.new(0.3, d + 0.04, d + 0.04)
-		band.Color = if i == 1 then RED else Color3.fromRGB(30, 30, 40)
-		band.Material = Enum.Material.SmoothPlastic
-		band.CFrame = cf * rot
-		band.CanCollide = false
-		band.CanQuery = false
-		band.CanTouch = false
-		band.Massless = true
-		band.Parent = ball
-		local w = Instance.new("WeldConstraint")
-		w.Part0 = ball
-		w.Part1 = band
-		w.Parent = band
-	end
-	local a0 = Instance.new("Attachment")
-	a0.Name = "TrailTop"
-	a0.Position = Vector3.new(0, 0.5, 0)
-	a0.Parent = ball
-	local a1 = Instance.new("Attachment")
-	a1.Name = "TrailBottom"
-	a1.Position = Vector3.new(0, -0.5, 0)
-	a1.Parent = ball
-	local trail = Instance.new("Trail")
-	trail.Attachment0 = a0
-	trail.Attachment1 = a1
-	trail.Lifetime = 0.3
-	trail.Color = ColorSequence.new(WHITE, RED)
-	trail.Transparency = NumberSequence.new(0.3, 1)
-	trail.LightEmission = 0.4
-	trail.FaceCamera = true
-	trail.Enabled = false
-	trail.Parent = ball
-	-- a bouncing marker so you can always find the ball
-	local bb = Instance.new("BillboardGui")
-	bb.Name = "Marker"
-	bb.Size = UDim2.fromOffset(34, 34)
-	bb.StudsOffsetWorldSpace = Vector3.new(0, 3, 0)
-	bb.AlwaysOnTop = true
-	bb.MaxDistance = 400
-	bb.LightInfluence = 0
-	bb.Parent = ball
-	local t = Instance.new("TextLabel")
-	t.Name = "Arrow"
-	t.Size = UDim2.fromScale(1, 1)
-	t.BackgroundTransparency = 1
-	t.TextColor3 = Color3.fromRGB(255, 200, 60)
-	t.TextStrokeTransparency = 0.2
-	t.Font = Enum.Font.GothamBlack
-	t.TextScaled = true
-	t.Text = "▼"
-	t.Parent = bb
-	ball.Parent = parent
-	return ball
-end
-
 -- surface: pitch 1's Surface part; halfL/halfW in studs
 function Arena.build(surface: BasePart, halfL: number, halfW: number): Built
 	local folder = Instance.new("Folder")
@@ -301,9 +226,8 @@ function Arena.build(surface: BasePart, halfL: number, halfW: number): Built
 		[-1] = goal(folder, frame, halfL, -1, RED),
 		[1] = goal(folder, frame, halfL, 1, GREEN),
 	}
-	local ball = Arena.ball(folder, frame * CFrame.new(0, Arena.BALL_SIZE / 2 + 0.1, 0))
 	folder.Parent = workspace
-	return { folder = folder, frame = frame, halfL = halfL, halfW = halfW, goals = goals, ball = ball }
+	return { folder = folder, frame = frame, halfL = halfL, halfW = halfW, goals = goals }
 end
 
 -- is a world position inside the goal's net (the GoalZone box)?

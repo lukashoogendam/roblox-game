@@ -1,6 +1,6 @@
 --!strict
 -- Pure rules of "Wedstrijd op veld 1" (no instances, no side effects), so they can be tested on their own:
--- team balance, bot fill, field size, out-of-bounds restarts, goals, coins and the results text.
+-- team balance, field size, out-of-bounds restarts, goals, coins and the results text.
 --
 -- Field frame: X runs along the field (goal line to goal line), Z across it, origin on the centre spot.
 -- Team 1 = SVC defends the goal at -X and attacks +X; team 2 = Kerst-FC the other way round.
@@ -8,7 +8,7 @@
 local Logic = {}
 
 Logic.TEAM_NAMES = { "SVC", "Kerst-FC" }
-Logic.MAX_PER_TEAM = 4
+Logic.MAX_PER_TEAM = 5
 Logic.GOAL_COINS = 15
 Logic.WIN_BONUS = 30
 Logic.DRAW_BONUS = 15
@@ -32,22 +32,59 @@ function Logic.smallerTeam(sizeA: number, sizeB: number): number
 	return if sizeB < sizeA then 2 else 1
 end
 
--- field players per team (humans + bots), not counting the bot keepers:
--- a solo player gets a bot buddy against two bots; otherwise the bigger team sets the size
+-- field players per team (all real players; each team also has a bot keeper): the bigger team sets the size
 function Logic.teamSize(humansA: number, humansB: number): number
-	local total = humansA + humansB
-	if total <= 1 then
-		return 2
-	end
 	return math.clamp(math.max(humansA, humansB), 1, Logic.MAX_PER_TEAM)
 end
 
--- half length / half width of the playing area in studs (3 studs = 1 m)
+-- half length / half width of the playing area in studs (3 studs = 1 m): small for 1 v 1, bigger with more players
 function Logic.fieldSize(perTeam: number): (number, number)
-	if perTeam <= 2 then
+	if perTeam <= 1 then
+		return 45, 27 -- 30 x 18 m
+	elseif perTeam == 2 then
 		return 54, 33 -- 36 x 22 m
+	elseif perTeam == 3 then
+		return 63, 38 -- 42 x 25 m
 	end
 	return 69, 42 -- 46 x 28 m
+end
+
+-- Teams for the players signed up, honouring choices already made (`picked`: player -> 1 / 2, e.g. the host's
+-- swaps). New players go to the smaller team. When one team ended up empty, one player moves over.
+function Logic.assign<T>(list: { T }, picked: { [T]: number }): { [T]: number }
+	local out: { [T]: number } = {}
+	local count = { 0, 0 }
+	for _, x in list do
+		local t = picked[x]
+		if t == 1 or t == 2 then
+			out[x] = t
+			count[t] += 1
+		end
+	end
+	for _, x in list do
+		if not out[x] then
+			local t = Logic.smallerTeam(count[1], count[2])
+			out[x] = t
+			count[t] += 1
+		end
+	end
+	if #list >= 2 then
+		for t = 1, 2 do
+			if count[t] == 0 then
+				-- move the last listed player of the other team
+				for i = #list, 1, -1 do
+					local x = list[i]
+					if out[x] ~= t then
+						out[x] = t
+						count[t] += 1
+						count[Logic.other(t)] -= 1
+						break
+					end
+				end
+			end
+		end
+	end
+	return out
 end
 
 -- the team whose goal is at this end of the field (sign of X)
@@ -161,41 +198,6 @@ function Logic.results(score: { number }, winner: number, golden: boolean, lines
 		table.insert(out, string.format("%s %s: %s%s", badge, l.name, goals, tag))
 	end
 	return table.concat(out, "\n")
-end
-
--- a gentle aim assist for young players: a kick roughly towards the goal is bent towards the goal mouth
--- dir: flat unit direction (x, z); from: kicker position; goal: centre of the goal line; halfWidth: goal half width
-function Logic.assist(
-	dirX: number,
-	dirZ: number,
-	fromX: number,
-	fromZ: number,
-	goalX: number,
-	goalZ: number,
-	halfWidth: number,
-	maxAngle: number
-): (number, number)
-	local tx, tz = goalX - fromX, goalZ - fromZ
-	local dist = math.sqrt(tx * tx + tz * tz)
-	if dist < 1 or dist > 160 then
-		return dirX, dirZ
-	end
-	tx, tz = tx / dist, tz / dist
-	local cos = math.clamp(dirX * tx + dirZ * tz, -1, 1)
-	if math.acos(cos) > maxAngle then
-		return dirX, dirZ
-	end
-	-- where the kick would cross the goal line; pull it inside the posts
-	local alongX = goalX - fromX
-	if math.abs(dirX) < 1e-3 or alongX * dirX <= 0 then
-		return dirX, dirZ
-	end
-	local t = alongX / dirX
-	local crossZ = fromZ + dirZ * t
-	local aimZ = math.clamp(crossZ, goalZ - halfWidth * 0.75, goalZ + halfWidth * 0.75)
-	local ax, az = goalX - fromX, aimZ - fromZ
-	local m = math.sqrt(ax * ax + az * az)
-	return ax / m, az / m
 end
 
 return Logic
