@@ -80,9 +80,11 @@ function PropModels.source(name: string): Model?
 	return i and i.src
 end
 
--- names of the stored variants `<prefix>1`, `<prefix>2`, ... in order
-function PropModels.variants(prefix: string): { string }
-	local v = variantCache[prefix]
+-- names of the stored variants `<prefix>1`, `<prefix>2`, ... in order; with `attr`, only those whose attribute
+-- `attr` is true (e.g. "Lite": low-poly variants for far or numerous copies), or all when none has it
+function PropModels.variants(prefix: string, attr: string?): { string }
+	local key = prefix .. "|" .. (attr or "")
+	local v = variantCache[key]
 	if v then
 		return v
 	end
@@ -90,19 +92,26 @@ function PropModels.variants(prefix: string): { string }
 	local folder = propsFolder()
 	if folder then
 		for _, c in folder:GetChildren() do
-			if c:IsA("Model") and string.match(c.Name, "^" .. prefix .. "%d+$") then
+			if
+				c:IsA("Model")
+				and string.match(c.Name, "^" .. prefix .. "%d+$")
+				and (attr == nil or c:GetAttribute(attr) == true)
+			then
 				table.insert(v, c.Name)
 			end
 		end
 		table.sort(v)
 	end
-	variantCache[prefix] = v
+	if attr and #v == 0 then
+		v = PropModels.variants(prefix)
+	end
+	variantCache[key] = v
 	return v
 end
 
 -- a variant chosen by r in [0, 1) (deterministic: pass a hash of the position), or nil if none is stored
-function PropModels.pick(prefix: string, r: number): string?
-	local v = PropModels.variants(prefix)
+function PropModels.pick(prefix: string, r: number, attr: string?): string?
+	local v = PropModels.variants(prefix, attr)
 	if #v == 0 then
 		return nil
 	end

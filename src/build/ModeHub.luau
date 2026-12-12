@@ -500,7 +500,7 @@ local function buildOffice(parent: Instance, marker: BasePart)
 	local wreath = PropModels.place(
 		door,
 		"Wreath",
-		leaf.CFrame * CFrame.new(0, -0.18 * S, 0.06 * S),
+		leaf.CFrame * CFrame.new(0, -0.18 * S, 0.06 * S) * CFrame.Angles(0, math.pi, 0), -- bow side to the corridor
 		{ height = 0.46 * S, shadow = false }
 	)
 	for k = 0, if wreath then -1 else 11 do

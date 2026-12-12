@@ -181,7 +181,8 @@ end
 -- A stored tree mesh (ServerStorage.Assets.Props.<prefix>N, see PropModels) of height h metres at (x, y), with a
 -- random variant and yaw; one mesh plus an invisible trunk collider. Nil when no variant is stored.
 local function meshTree(parent: Instance, x: number, y: number, prefix: string, h: number, name: string, far: boolean)
-	local variant = PropModels.pick(prefix, hash(x, y, 60))
+	-- far (woodland) trees only use the low-poly variants (attribute Lite on the stored model)
+	local variant = PropModels.pick(prefix, hash(x, y, 60), if far then "Lite" else nil)
 	if not variant then
 		return nil
 	end
