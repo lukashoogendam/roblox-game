@@ -1166,17 +1166,19 @@ function Interior.Build(m: Instance, ctx: Ctx)
 				Enum.Material.Wood
 			)
 		)
-		for _, sx in { -0.2, 0.2 } do
-			noCollide(
-				part(
-					ct,
-					"ChairLeg",
-					Vector3.new(0.03 * S, 0.45 * S, 0.42 * S),
-					base * CFrame.new(sx * S, 0.225 * S, 0),
-					CHROME,
-					Enum.Material.Metal
+		for _, sx in { -0.19, 0.19 } do
+			for _, sz in { -0.19, 0.19 } do
+				noCollide(
+					part(
+						ct,
+						"ChairLeg",
+						Vector3.new(0.035 * S, 0.45 * S, 0.035 * S),
+						base * CFrame.new(sx * S, 0.225 * S, sz * S),
+						CHROME,
+						Enum.Material.Metal
+					)
 				)
-			)
+			end
 		end
 	end
 	local function tableAt(tx: number, tf: number, w: number, d: number)
