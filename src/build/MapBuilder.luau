@@ -16,6 +16,7 @@ local Vegetation = require(script.Parent.Vegetation)
 local Statue = require(script.Parent.Statue)
 local ModeHub = require(script.Parent.ModeHub)
 local GiftSafe = require(script.Parent.GiftSafe)
+local Signposts = require(script.Parent.Signposts)
 
 local S = Geo.S
 local C = Geo.COLORS
@@ -652,6 +653,11 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 			clubSide = clubSide,
 		})
 	do
+		table.insert(blockers, bl)
+		table.insert(fixed, bl)
+	end
+	-- fingerposts to the Wedstrijdsecretariaat (spawn, main entrance) + a hanging sign in the corridor
+	for _, bl in Signposts.Build(root, buildings:FindFirstChild("Clubhouse") :: Instance, club.spawnCFrame) do
 		table.insert(blockers, bl)
 		table.insert(fixed, bl)
 	end
