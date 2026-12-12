@@ -17,6 +17,7 @@ local Statue = require(script.Parent.Statue)
 local ModeHub = require(script.Parent.ModeHub)
 local GiftSafe = require(script.Parent.GiftSafe)
 local Signposts = require(script.Parent.Signposts)
+local Kerstwinkel = require(script.Parent.Kerstwinkel)
 
 local S = Geo.S
 local C = Geo.COLORS
@@ -33,6 +34,7 @@ local CHRISTMAS_NEAR = { -111, 83 } -- metres: grass clearing at the car-park en
 local STATUE_NEAR = { -116.5, 77 } -- metres: champion statue, between the welcome sign and the tree
 local STATUE_FACE = { -10, 7.5 } -- towards the arrivals, like the welcome sign
 local SAFE_FROM_TREE = 4.3 -- metres from the tree's centre towards the statue: at the edge of the lowest branches
+local SHOP_DIR = { 0, 1 } -- Kerstwinkel + delivery ring: north of the tree (open grass), away from the safe and statue
 
 local DEFAULT_BOARDS = {
 	"SVC '08",
@@ -670,6 +672,11 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 	local safeBox = { cx = gx, cy = gy, L = 3, W = 3, a = 0 }
 	table.insert(blockers, safeBox)
 	table.insert(fixed, safeBox)
+	-- Cadeautjesjacht: delivery ring and Kerstwinkel market stall on the open grass north of the tree
+	for _, bl in Kerstwinkel.Build(root, tx, ty, SHOP_DIR[1], SHOP_DIR[2]) do
+		table.insert(blockers, bl)
+		table.insert(fixed, bl)
+	end
 	local spawn = workspace:FindFirstChildOfClass("SpawnLocation")
 	if spawn then
 		spawn.CFrame = club.spawnCFrame

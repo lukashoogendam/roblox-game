@@ -3,6 +3,8 @@
 --   ModeRequest  client -> server: (action: string, arg: any)   pick / vote / join / leave / stop
 --   ModeEvent    server -> client: (kind: string, data: table)  pa / invite / tell / results
 --   CoinPopup    server -> client: (amount: number, reason: string)
+--   PresentEvent server -> client: (kind: string, data: table)  Cadeautjesjacht effects (see Server.Presents)
+--   KerstwinkelRequest  client -> server: ("buy", upgradeId) | ("rebirth")
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 

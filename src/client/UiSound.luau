@@ -24,13 +24,13 @@ local function getOutput(): Instance?
 	return output
 end
 
--- play the chime once at a pitch (1 = normal) and volume
-function UiSound.chime(pitch: number, volume: number?)
+-- play a client-shipped or uploaded sound once at a pitch (1 = normal) and volume
+function UiSound.play(asset: string, pitch: number, volume: number?)
 	local out = getOutput()
 	local ok = out ~= nil
 		and pcall(function()
 			local player = Instance.new("AudioPlayer")
-			player.Asset = CHIME
+			player.Asset = asset
 			player.PlaybackSpeed = pitch
 			player.Volume = volume or 0.6
 			player.Parent = SoundService
@@ -50,7 +50,7 @@ function UiSound.chime(pitch: number, volume: number?)
 		end)
 	if not ok then
 		local s = Instance.new("Sound")
-		s.SoundId = CHIME
+		s.SoundId = asset
 		s.PlaybackSpeed = pitch
 		s.Volume = volume or 0.6
 		s.Parent = SoundService
@@ -59,6 +59,11 @@ function UiSound.chime(pitch: number, volume: number?)
 		end)
 		s:Play()
 	end
+end
+
+-- play the chime once at a pitch (1 = normal) and volume
+function UiSound.chime(pitch: number, volume: number?)
+	UiSound.play(CHIME, pitch, volume)
 end
 
 -- stadium "ding-dong" before a PA announcement
