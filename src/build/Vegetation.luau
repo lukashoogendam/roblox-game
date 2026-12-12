@@ -6,6 +6,7 @@
 -- Trees keep clear of anything already built (surfaces, fences, furniture, pitches, buildings).
 
 local Geo = require(script.Parent.Geo)
+local PropModels = require(script.Parent.PropModels)
 
 local S = Geo.S
 local C = Geo.COLORS
@@ -177,18 +178,46 @@ local function buildPine(parent: Instance, x: number, y: number, scale: number)
 	return m
 end
 
--- A tree at (x, y): mature (registered/woodland) or young (car-park island).
+-- A stored tree mesh (ServerStorage.Assets.Props.<prefix>N, see PropModels) of height h metres at (x, y), with a
+-- random variant and yaw; one mesh plus an invisible trunk collider. Nil when no variant is stored.
+local function meshTree(parent: Instance, x: number, y: number, prefix: string, h: number, name: string, far: boolean)
+	local variant = PropModels.pick(prefix, hash(x, y, 60))
+	if not variant then
+		return nil
+	end
+	local at = CFrame.new(toWorld(x, y, GROUND_Y)) * CFrame.Angles(0, hash(x, y, 1) * math.pi * 2, 0)
+	return PropModels.place(parent, variant, at, {
+		height = h * S,
+		collider = "trunk",
+		sink = 0.4,
+		name = name,
+		shadow = not far,
+		fidelity = if far then Enum.RenderFidelity.Performance else Enum.RenderFidelity.Automatic,
+	})
+end
+
+-- A tree at (x, y): mature (registered/woodland) or young (car-park island). Real meshes when stored, else the
+-- blocky versions above.
 local function buildTree(parent: Instance, x: number, y: number, kind: string, conifer: boolean): string
+	local far = kind == "wood"
 	if kind == "young" then
-		buildBare(parent, x, y, 7 + 2 * hash(x, y, 40), true)
+		local h = 7 + 2 * hash(x, y, 40)
+		if not meshTree(parent, x, y, "TreeYoung", h, "YoungTree", false) then
+			buildBare(parent, x, y, h, true)
+		end
 		return "bare"
 	end
 	if conifer and hash(x, y, 41) < CONIFER_SHARE then
-		buildPine(parent, x, y, 1.1 + 0.7 * hash(x, y, 42))
+		local scale = 1.1 + 0.7 * hash(x, y, 42)
+		if not meshTree(parent, x, y, "TreeConifer", 8.5 * scale, "Pine", far) then
+			buildPine(parent, x, y, scale)
+		end
 		return "conifer"
 	end
 	local h = if kind == "register" then 10 + 7 * hash(x, y, 43) else 9 + 8 * hash(x, y, 43)
-	buildBare(parent, x, y, h, kind ~= "wood")
+	if not meshTree(parent, x, y, "TreeBare", h, "BareTree", far) then
+		buildBare(parent, x, y, h, kind ~= "wood")
+	end
 	return "bare"
 end
 
