@@ -5,6 +5,8 @@
 --   CoinPopup    server -> client: (amount: number, reason: string)
 --   PresentEvent server -> client: (kind: string, data: table)  Cadeautjesjacht effects (see Server.Presents)
 --   KerstwinkelRequest  client -> server: ("buy", upgradeId) | ("rebirth")
+--   ObbyEvent    server -> client: (kind: string, data: table)  SVC Obby checkpoint / finish / respawn (Server.Obby)
+--   ObbyRequest  client -> server: ("leave" | "restart" | "hit")
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 

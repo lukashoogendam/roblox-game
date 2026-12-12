@@ -18,6 +18,7 @@ local ModeHub = require(script.Parent.ModeHub)
 local GiftSafe = require(script.Parent.GiftSafe)
 local Signposts = require(script.Parent.Signposts)
 local Kerstwinkel = require(script.Parent.Kerstwinkel)
+local Obby = require(script.Parent.Obby)
 
 local S = Geo.S
 local C = Geo.COLORS
@@ -34,6 +35,7 @@ local CHRISTMAS_NEAR = { -111, 83 } -- metres: grass clearing at the car-park en
 local STATUE_NEAR = { -116.5, 77 } -- metres: champion statue, between the welcome sign and the tree
 local STATUE_FACE = { -10, 7.5 } -- towards the arrivals, like the welcome sign
 local SAFE_FROM_TREE = 4.3 -- metres from the tree's centre towards the statue: at the edge of the lowest branches
+local LAUNCH_NEAR = { -70, 81.5 } -- metres: SVC Obby launch pad, open snow between the clubhouse front and the car park
 local SHOP_DIR = { 0, 1 } -- Kerstwinkel + delivery ring: north of the tree (open grass), away from the safe and statue
 
 local DEFAULT_BOARDS = {
@@ -693,6 +695,14 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 	local vegSummary = Vegetation.Build(root, vegCtx, islands)
 	local perfSummary = optimise(root)
 
+	-- SVC Obby high above the club (its own Workspace folder, so the performance pass above leaves it alone);
+	-- built last so its launch pad can look for a spot clear of everything else
+	local obbySummary = Obby.Build({
+		centre = mainFrame.Position,
+		launchNear = toWorld(LAUNCH_NEAR[1], LAUNCH_NEAR[2], GROUND_Y),
+		launchFace = club.spawnCFrame.Position,
+	})
+
 	local parts = 0
 	for _, d in root:GetDescendants() do
 		if d:IsA("BasePart") then
@@ -700,7 +710,7 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 		end
 	end
 	return string.format(
-		"Built ClubMap: %d pitches, clubhouse, %d houses, %d parts in %.1fs; %s; %s; %s; %s",
+		"Built ClubMap: %d pitches, clubhouse, %d houses, %d parts in %.1fs; %s; %s; %s; %s; %s",
 		#soccer,
 		houseCount,
 		parts,
@@ -708,7 +718,8 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 		surroundings,
 		siteResult.summary,
 		vegSummary,
-		perfSummary
+		perfSummary,
+		obbySummary
 	)
 end
 

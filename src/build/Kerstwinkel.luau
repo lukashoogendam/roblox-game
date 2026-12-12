@@ -91,7 +91,7 @@ end
 
 -- ── delivery spot ─────────────────────────────────────────────────────────
 
-local function buildDelivery(root: Instance, x: number, y: number, dx: number, dy: number): Model
+local function buildDelivery(root: Instance, x: number, y: number, dx: number, dy: number, treeDist: number): Model
 	local m = Geo.model(root, "Bezorgplek")
 	local base = Props.facing(x, y, 0, -dx, -dy) -- -Z towards the tree
 	local radius = 7.5
@@ -116,9 +116,19 @@ local function buildDelivery(root: Instance, x: number, y: number, dx: number, d
 	end
 	local centre = deco(disc(m, "Centre", 4, 0.36, base * CFrame.new(0, 0.2, 0), GOLD))
 	centre.Material = Enum.Material.Neon
-	local floorText = deco(part(m, "FloorText", Vector3.new(9, 0.37, 3), base * CFrame.new(0, 0.2, 4.4), WHITE))
+	-- a Top-face SurfaceGui runs its width along the part's Z axis: turn the part a quarter so the text runs
+	-- across the ring and reads upright for someone walking up from the tree
+	local floorText = deco(
+		part(
+			m,
+			"FloorText",
+			Vector3.new(3, 0.37, 9),
+			base * CFrame.new(0, 0.2, 4.4) * CFrame.Angles(0, math.rad(90), 0),
+			WHITE
+		)
+	)
 	floorText.Transparency = 1
-	Geo.label(floorText, Enum.NormalId.Top, "ZAK HIER LEGEN", RED, Enum.Font.GothamBlack, 30).Rotation = 180
+	Geo.label(floorText, Enum.NormalId.Top, "ZAK HIER LEGEN", RED, Enum.Font.GothamBlack, 30)
 
 	local sparkle = Instance.new("ParticleEmitter")
 	sparkle.Texture = "rbxasset://textures/particles/sparkles_main.dds"
@@ -132,8 +142,10 @@ local function buildDelivery(root: Instance, x: number, y: number, dx: number, d
 	sparkle.LightEmission = 1
 	sparkle.Parent = centre
 
-	-- signpost at the side of the ring
-	local postCF = base * CFrame.new(radius + 2.5, 0, 0)
+	-- signpost at the side of the ring, its board turned square to the tree (where everyone walks up from)
+	local postPos = (base * CFrame.new(radius + 2.5, 0, 0)).Position
+	local treePos = (base * CFrame.new(0, 0, -treeDist)).Position
+	local postCF = CFrame.lookAt(postPos, Vector3.new(treePos.X, postPos.Y, treePos.Z))
 	part(m, "Post", Vector3.new(0.5, 9, 0.5), postCF * CFrame.new(0, 4.5, 0), WOOD_DARK, Enum.Material.Wood)
 	local board = part(m, "Sign", Vector3.new(7, 3.4, 0.3), postCF * CFrame.new(0, 7.6, 0), NAVY)
 	local stripe = deco(part(m, "SignTrim", Vector3.new(7.3, 3.7, 0.25), postCF * CFrame.new(0, 7.6, 0.06), RED))
@@ -392,7 +404,7 @@ end
 function Kerstwinkel.Build(root: Instance, tx: number, ty: number, dx: number, dy: number): { Geo.Box }
 	local px, py = tx + dx * 7, ty + dy * 7
 	local sx, sy = tx + dx * 13.5, ty + dy * 13.5
-	buildDelivery(root, px, py, dx, dy)
+	buildDelivery(root, px, py, dx, dy, 7 * Geo.S)
 	buildStall(root, sx, sy, dx, dy)
 	local a = math.atan2(dy, dx)
 	return {
