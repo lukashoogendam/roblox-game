@@ -11,6 +11,7 @@ local Clubhouse = require(script.Parent.Clubhouse)
 local Grounds = require(script.Parent.Grounds)
 local SiteData = require(script.Parent.SiteData)
 local Houses = require(script.Parent.Houses)
+local Site = require(script.Parent.Site)
 
 local S = Geo.S
 local C = Geo.COLORS
@@ -263,28 +264,49 @@ local function buildPolygonFlat(
 	end
 end
 
-local function buildRoads(parent: Instance, features: { Feature })
+local function buildRoads(parent: Instance, features: { Feature }, covers: (number, number, number) -> boolean)
 	for _, f in features do
 		local road = f.kind == "road"
 		local width = if road then 5 else 2.2
 		local color = if road then C.asphalt else C.path
-		for i = 1, #f.pts - 1 do
-			local a, b = f.pts[i], f.pts[i + 1]
+		local function piece(ax: number, ay: number, bx: number, by: number)
 			local p = strip(
 				parent,
 				if road then "Road" else "Path",
 				CFrame.new(),
-				a[1],
-				-a[2],
-				b[1],
-				-b[2],
+				ax,
+				-ay,
+				bx,
+				-by,
 				width,
 				0.3,
-				GROUND_Y + 0.25,
+				GROUND_Y + 0.1,
 				color,
 				if road then Enum.Material.Asphalt else Enum.Material.Ground
 			)
 			p.CanCollide = true
+		end
+		for i = 1, #f.pts - 1 do
+			local a, b = f.pts[i], f.pts[i + 1]
+			local len = math.sqrt((b[1] - a[1]) ^ 2 + (b[2] - a[2]) ^ 2)
+			local n = math.max(1, math.ceil(len / 2))
+			local runStart: number? = nil
+			for k = 0, n do
+				local t = (k + 0.5) / n
+				local keep = k < n and not covers(a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, 0)
+				if keep and not runStart then
+					runStart = k / n
+				elseif not keep and runStart then
+					local t0, t1 = runStart, k / n
+					piece(
+						a[1] + (b[1] - a[1]) * t0,
+						a[2] + (b[2] - a[2]) * t0,
+						a[1] + (b[1] - a[1]) * t1,
+						a[2] + (b[2] - a[2]) * t1
+					)
+					runStart = nil
+				end
+			end
 		end
 	end
 end
@@ -518,11 +540,26 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 		end
 	end
 
-	-- parking, roads, paths
+	-- measured car park, access road, paths, street furniture (SiteData); OSM only where the survey has nothing
+	local pitchBoxes = {}
+	for _, p in built do
+		table.insert(pitchBoxes, p.box)
+	end
+	local siteResult = Site.Build(root, site, { pitchBoxes = pitchBoxes, logoImage = personal.logoImage })
+	local covers = siteResult.covers
 	local ground = folder(root, "Ground")
 	for _, f in list("parking") do
-		if f.closed then
-			buildPolygonFlat(ground, "Parking", f.pts, GROUND_Y + 0.2, C.asphalt, Enum.Material.Asphalt)
+		if not f.closed then
+			continue
+		end
+		local inside = 0
+		for _, p in f.pts do
+			if covers(p[1], p[2], 3) then
+				inside += 1
+			end
+		end
+		if inside < #f.pts / 2 then
+			buildPolygonFlat(ground, "Parking", f.pts, GROUND_Y + 0.1, C.asphalt, Enum.Material.Asphalt)
 		end
 	end
 	local lines = {}
@@ -532,7 +569,7 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 	for _, f in list("path") do
 		table.insert(lines, f)
 	end
-	buildRoads(ground, lines)
+	buildRoads(ground, lines, covers)
 
 	-- christmas tree at the car-park entrance, spawn on the forecourt
 	buildChristmasTree(root, club.treeSpot[1], club.treeSpot[2])
@@ -590,6 +627,9 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 					end
 				end
 			end
+			if ok and covers(x, y, 3) then
+				ok = false
+			end
 			if ok then
 				for _, f in lines do
 					for i = 1, #f.pts - 1 do
@@ -618,13 +658,14 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 		end
 	end
 	return string.format(
-		"Built ClubMap: %d pitches, clubhouse, %d houses, %d trees, %d parts in %.1fs; %s",
+		"Built ClubMap: %d pitches, clubhouse, %d houses, %d trees, %d parts in %.1fs; %s; %s",
 		#soccer,
 		houseCount,
 		treeCount,
 		parts,
 		os.clock() - started,
-		surroundings
+		surroundings,
+		siteResult.summary
 	)
 end
 
