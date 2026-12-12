@@ -9,6 +9,7 @@
 --   Feature positions around it come from the PDOK aerial photo (world metres).
 
 local Geo = require(script.Parent.Geo)
+local Interior = require(script.Parent.Interior)
 
 local S = Geo.S
 local C = Geo.COLORS
@@ -129,23 +130,7 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 	m:SetAttribute("Source", "3D BAG 0629100000020429 + svc08.nl photos + Street View")
 
 	-- ── ground floor: dark brick, recessed entrance porch on the car-park side ──
-	local ground = box(m, "GroundFloor", -hl, hl, 0, H1, -hw + RECESS_DEPTH, hw, BRICK, Enum.Material.Brick)
-	m.PrimaryPart = ground
-	for _, side in { -1, 1 } do
-		local xa, xb = side * RECESS_HALF, side * hl
-		box(
-			m,
-			"GroundFloorBack",
-			math.min(xa, xb),
-			math.max(xa, xb),
-			0,
-			H1,
-			-hw,
-			-hw + RECESS_DEPTH,
-			BRICK,
-			Enum.Material.Brick
-		)
-	end
+	-- (the hollow brick shell, corridor, changing rooms and canteen are built by Interior.luau, below)
 	box(m, "PorchFloor", -RECESS_HALF, RECESS_HALF, 0, PAVE_Y, -hw, -hw + RECESS_DEPTH, TILE, Enum.Material.Concrete)
 
 	-- glass-block strip under the concrete lintel band, with a few small dark windows in it
@@ -223,7 +208,61 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 
 	-- doors + lamps: red doors at both ends of the cladding, main entrance at the back of the porch
 	local doors = folder(m, "Doors")
-	local function door(x: number, width: number, fFace: number, dir: number, color: Color3, name: string)
+	local function door(
+		x: number,
+		width: number,
+		fFace: number,
+		dir: number,
+		color: Color3,
+		name: string,
+		open: boolean?
+	)
+		if open then
+			-- frame around the opening, both leaves swung open into the building
+			local top = 2.55
+			for _, jx in { x - width / 2 - 0.1, x + width / 2 } do
+				box(
+					doors,
+					name .. "Frame",
+					jx,
+					jx + 0.1,
+					0,
+					top + 0.1,
+					math.min(fFace, fFace + dir * 0.08),
+					math.max(fFace, fFace + dir * 0.08),
+					FASCIA,
+					Enum.Material.Metal
+				)
+			end
+			box(
+				doors,
+				name .. "Frame",
+				x - width / 2 - 0.1,
+				x + width / 2 + 0.1,
+				top,
+				top + 0.1,
+				math.min(fFace, fFace + dir * 0.08),
+				math.max(fFace, fFace + dir * 0.08),
+				FASCIA,
+				Enum.Material.Metal
+			)
+			local fa, fb = fFace - dir * 0.32, fFace - dir * (0.32 + width / 2 - 0.02)
+			for _, lx in { x - width / 2, x + width / 2 - 0.06 } do
+				box(
+					doors,
+					name,
+					lx,
+					lx + 0.06,
+					0.13,
+					top - 0.02,
+					math.min(fa, fb),
+					math.max(fa, fb),
+					color,
+					Enum.Material.SmoothPlastic
+				)
+			end
+			return
+		end
 		box(
 			doors,
 			name .. "Frame",
@@ -289,7 +328,7 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 		globe.Shape = Enum.PartType.Ball
 	end
 	local fPorch = -hw + RECESS_DEPTH
-	door(0, 1.8, fPorch, -1, DOOR_RED, "MainEntrance")
+	door(0, 1.8, fPorch, -1, DOOR_RED, "MainEntrance", true)
 	for _, dx in { -2.6, 2.6 } do -- dark glass panels beside the main doors
 		box(
 			doors,
@@ -312,13 +351,17 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 		wallLamp(x + side * 1.4, 2.5, -hw, -1)
 	end
 	-- pitch-level door under the balcony, between the two middle tier blocks
-	door(so, 2.0, hw, 1, Color3.fromRGB(110, 45, 35), "PitchDoor")
+	door(so, 2.0, hw, 1, Color3.fromRGB(110, 45, 35), "PitchDoor", true)
 
 	-- ── upper storey (car-park side): buff end blocks + rust-red cladding ──
 	local upper = folder(m, "Upper")
 	local fBackFront = hw - TERRACE_DEPTH -- front face of the upper back block
 	local fGlass = hw - BALCONY_DEPTH -- canteen glass line
-	box(upper, "BackBlock", -UPPER_HALF, UPPER_HALF, H1, H2, -hw, fBackFront, BUFF, Enum.Material.Brick)
+	-- the buff end blocks stay solid; the middle of the back block is the canteen's bar area (Interior.luau)
+	for _, side in { -1, 1 } do
+		local xa, xb = side * (CENTRE_HALF - 0.3), side * UPPER_HALF
+		box(upper, "BackBlock", math.min(xa, xb), math.max(xa, xb), H1, H2, -hw, fBackFront, BUFF, Enum.Material.Brick)
+	end
 	local fClad = -hw - CLAD_OVERHANG
 	local clad = box(
 		upper,
@@ -479,43 +522,85 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 	end
 
 	-- ── upper storey (pitch side): canteen glass between buff piers, glass wing pavilions ──
-	-- canteen interior (seen through the glass) + warm light
-	local interior = box(
-		upper,
-		"CanteenInterior",
-		-CENTRE_HALF,
-		CENTRE_HALF,
-		H1,
-		H2,
-		fBackFront,
-		fGlass - 0.6,
-		Color3.fromRGB(110, 82, 60),
-		Enum.Material.Wood
-	)
-	local warm = Instance.new("SurfaceLight")
-	warm.Face = Enum.NormalId.Back
-	warm.Color = Color3.fromRGB(255, 200, 140)
-	warm.Range = 14
-	warm.Brightness = 1.2
-	warm.Parent = interior
-	-- glass curtain wall with red-brown mullions and a transom
-	local function curtain(x0: number, x1: number, y0: number, y1: number, f: number)
-		local pane = box(upper, "CurtainGlass", x0, x1, y0, y1, f - 0.05, f + 0.05, C.glass, Enum.Material.Glass)
-		pane.Transparency = 0.35
-		pane.Reflectance = 0.2
+	-- glass curtain wall with red-brown mullions and a transom; optionally an open sliding door
+	-- (1.6 m wide, up to the transom) centred at doorX, its glass leaf slid aside behind the pane
+	local function curtain(x0: number, x1: number, y0: number, y1: number, f: number, doorX: number?)
+		local function pane(a: number, c: number, ya: number)
+			local g = box(upper, "CurtainGlass", a, c, ya, y1, f - 0.05, f + 0.05, C.glass, Enum.Material.Glass)
+			g.Transparency = 0.35
+			g.Reflectance = 0.2
+		end
+		local da, db = math.huge, -math.huge
+		if doorX then
+			da, db = doorX - 0.8, doorX + 0.8
+			pane(x0, da, y0)
+			pane(db, x1, y0)
+			pane(da, db, y0 + 2.3)
+			for _, jx in { da - 0.06, db } do
+				box(upper, "DoorJamb", jx, jx + 0.06, y0, y0 + 2.3, f - 0.06, f + 0.12, FASCIA, Enum.Material.Metal)
+			end
+			local leaf = box(
+				upper,
+				"SlidingDoor",
+				da - 1.6,
+				da,
+				y0 - 0.02,
+				y0 + 2.28,
+				f - 0.2,
+				f - 0.12,
+				C.glass,
+				Enum.Material.Glass
+			)
+			leaf.Transparency = 0.45
+			box(
+				upper,
+				"SlidingDoorFrame",
+				da - 1.6,
+				da,
+				y0 - 0.02,
+				y0 + 0.08,
+				f - 0.21,
+				f - 0.11,
+				FASCIA,
+				Enum.Material.Metal
+			)
+			box(
+				upper,
+				"SlidingDoorHandle",
+				da - 1.5,
+				da - 1.46,
+				y0 + 0.9,
+				y0 + 1.3,
+				f - 0.26,
+				f - 0.21,
+				STEEL,
+				Enum.Material.Metal
+			)
+		else
+			pane(x0, x1, y0)
+		end
 		local n = math.max(1, math.floor((x1 - x0) / 1.6))
 		for k = 1, n - 1 do
 			local mx = x0 + k * (x1 - x0) / n
-			box(upper, "Mullion", mx - 0.06, mx + 0.06, y0, y1, f, f + 0.12, FRAME_RED, Enum.Material.Wood)
+			if mx < da - 0.1 or mx > db + 0.1 then
+				box(upper, "Mullion", mx - 0.06, mx + 0.06, y0, y1, f, f + 0.12, FRAME_RED, Enum.Material.Wood)
+			end
 		end
 		box(upper, "Transom", x0, x1, y0 + 2.3, y0 + 2.42, f, f + 0.12, FRAME_RED, Enum.Material.Wood)
-		box(upper, "FrameBottom", x0, x1, y0, y0 + 0.12, f, f + 0.14, FRAME_RED, Enum.Material.Wood)
+		if doorX then
+			box(upper, "FrameBottom", x0, da, y0, y0 + 0.12, f, f + 0.14, FRAME_RED, Enum.Material.Wood)
+			box(upper, "FrameBottom", db, x1, y0, y0 + 0.12, f, f + 0.14, FRAME_RED, Enum.Material.Wood)
+		else
+			box(upper, "FrameBottom", x0, x1, y0, y0 + 0.12, f, f + 0.14, FRAME_RED, Enum.Material.Wood)
+		end
 	end
 	local piers = { -CENTRE_HALF, -6.5, 0, 6.5, CENTRE_HALF }
 	for i, x in piers do
 		box(upper, "Pier", x - 0.6, x + 0.6, H1, H2, fGlass - 0.6, fGlass + 0.15, BUFF_PIER, Enum.Material.Brick)
 		if i < #piers then
-			curtain(x + 0.6, piers[i + 1] - 0.6, H1 + 0.25, H2 - 0.6, fGlass)
+			-- sliding doors from the balcony in the 2nd and 4th bay (near the two stand stairways)
+			local x0, x1 = x + 0.6, piers[i + 1] - 0.6
+			curtain(x0, x1, H1 + 0.25, H2 - 0.6, fGlass, if i == 2 or i == 4 then (x0 + x1) / 2 else nil)
 		end
 	end
 	box(
@@ -1306,6 +1391,32 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 				false
 		end
 	end
+
+	-- ── walkable interiors: corridor + changing rooms, foyer, staircase, canteen ──
+	local inside = Interior.Build(m, {
+		box = box,
+		at = at,
+		part = part,
+		bar = bar,
+		label = Geo.label,
+		S = S,
+		hl = hl,
+		hw = hw,
+		so = so,
+		H1 = H1,
+		H2 = H2,
+		fGlass = fGlass,
+		fBackFront = fBackFront,
+		recessHalf = RECESS_HALF,
+		recessDepth = RECESS_DEPTH,
+		canteenHalf = CENTRE_HALF,
+		upperHalf = UPPER_HALF,
+		brick = BRICK,
+		buff = BUFF,
+		steel = STEEL,
+		stair = STAIR,
+	})
+	m.PrimaryPart = inside:FindFirstChild("GroundFront", true) :: BasePart
 
 	-- blockers so trees/props keep clear; spawn + tree positions
 	local blockers: { Geo.Box } = {
