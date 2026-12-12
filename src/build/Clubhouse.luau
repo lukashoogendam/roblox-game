@@ -1,9 +1,12 @@
 --!strict
--- The SVC '08 clubhouse, modelled after the club's photos and 3D BAG (LoD2.2) heights:
---   ground floor brick (0 - 3.2 m), centre canteen with glass front + brick piers (3.2 - 7.4 m),
---   first-floor terraces on both wings (3.2 m), a 5-tier stand in front, and five curved white
---   "sail" roofs cantilevered over the stand. Feature positions around it come from the PDOK
---   aerial photo (world metres).
+-- The SVC '08 clubhouse, modelled after the club's photos, Street View of the car-park side and
+-- 3D BAG (LoD2.2) heights:
+--   ground floor in dark red-brown brick (0 - 3.2 m) with a glass-block strip under a dark concrete
+--   band; on the car-park side an upper storey of two buff-brick end blocks with rust-red board
+--   cladding between them, overhanging a recessed main entrance with red doors; on the pitch side
+--   a glass canteen between buff-brick piers, glass wing pavilions behind wooden terraces, a
+--   4-block stand with two stairways and five curved white "sail" roofs cantilevered over it.
+--   Feature positions around it come from the PDOK aerial photo (world metres).
 
 local Geo = require(script.Parent.Geo)
 
@@ -22,9 +25,40 @@ local BALCONY_DEPTH = 1.8
 local STAND_HALF = 15
 local STAND_DEPTH = 8 -- stand + sails reach ~10 m in front of the facade (aerial photo)
 local STAND_OFFSET_U = 4 -- stand/sails sit ~4 m towards the north-east end (aerial photo)
-local PASSAGE_HALF = 1.6
+local PASSAGE_HALF = 1.4 -- central pitch-level door between the two middle tier blocks
+local STAIR_X = 9 -- the two stairways sit ~9 m either side of the stand centre (club photo)
+local STAIR_HALF = 0.9
 local SAIL_COUNT = 5
 local SAIL_HALF = 16
+
+-- car-park (back) facade, from Street View
+local CLAD_HALF = 12 -- rust-red cladding between the two buff end blocks
+local CLAD_OVERHANG = 0.8
+local RECESS_HALF = 7.5 -- recessed entrance porch under the cladding
+local RECESS_DEPTH = 2
+local STRIP_DEPTH = 3.3 -- paved strip (bike racks) between facade and hedge
+local HEDGE_WIDTH = 1.2
+local PATH_HALF = 1.25
+local PAVE_Y = 0.16 -- paving top, just above the car-park slab and the snow
+
+-- facade palette (approximate RGB from the photos)
+local BRICK = Color3.fromRGB(105, 52, 42) -- dark red-brown ground floor
+local BUFF = Color3.fromRGB(185, 150, 110) -- buff brick of the upper end blocks
+local BUFF_PIER = Color3.fromRGB(175, 125, 85) -- canteen piers / pavilion end walls
+local BAND = Color3.fromRGB(60, 60, 62) -- concrete lintel band
+local GLASS_BLOCK = Color3.fromRGB(148, 162, 172)
+local FASCIA = Color3.fromRGB(45, 45, 48)
+local FRAME_RED = Color3.fromRGB(125, 46, 34) -- window frames
+local CLADDING = Color3.fromRGB(150, 65, 40)
+local DOOR_RED = Color3.fromRGB(180, 50, 30)
+local DARK_GLASS = Color3.fromRGB(30, 34, 38)
+local DECK = Color3.fromRGB(150, 120, 90)
+local RATTAN = Color3.fromRGB(150, 110, 70)
+local STEEL = Color3.fromRGB(200, 202, 205)
+local SEAT = Color3.fromRGB(150, 148, 145)
+local STAIR = Color3.fromRGB(190, 188, 182)
+local TILE = Color3.fromRGB(80, 80, 82)
+local HEDGE = Color3.fromRGB(104, 84, 48) -- beech hedge keeps its brown leaves in winter
 
 -- measured on the PDOK aerial photo (world metres)
 local PLAYGROUND = { -88, 33 }
@@ -74,56 +108,377 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 			mat
 		)
 	end
+	-- a part between two points (metres), e.g. sloping handrails
+	local function bar(p: Instance, name: string, a: Vector3, c: Vector3, thick: number, color: Color3): Part
+		local p0, p1 = at(a.X, a.Y, a.Z).Position, at(c.X, c.Y, c.Z).Position
+		return part(
+			p,
+			name,
+			Vector3.new(thick * S, thick * S, (p1 - p0).Magnitude),
+			CFrame.lookAt((p0 + p1) / 2, p1),
+			color,
+			Enum.Material.Metal
+		)
+	end
 	local function toLocal(wx: number, wy: number): (number, number)
 		local u, v = Geo.toBoxLocal(b, wx, wy)
 		return flip * u, -flip * v
 	end
 
 	local m = model(parent, "Clubhouse")
-	m:SetAttribute("Source", "3D BAG 0629100000020429 + svc08.nl photos")
+	m:SetAttribute("Source", "3D BAG 0629100000020429 + svc08.nl photos + Street View")
 
-	-- ── ground floor ──
-	local ground = box(m, "GroundFloor", -hl, hl, 0, H1, -hw, hw, C.brick, Enum.Material.Brick)
+	-- ── ground floor: dark brick, recessed entrance porch on the car-park side ──
+	local ground = box(m, "GroundFloor", -hl, hl, 0, H1, -hw + RECESS_DEPTH, hw, BRICK, Enum.Material.Brick)
 	m.PrimaryPart = ground
-	local windows = folder(m, "Windows")
-	local function windowRow(x0: number, x1: number, y0: number, y1: number, f: number, step: number)
-		local n = math.max(1, math.floor((x1 - x0) / step))
+	for _, side in { -1, 1 } do
+		local xa, xb = side * RECESS_HALF, side * hl
+		box(
+			m,
+			"GroundFloorBack",
+			math.min(xa, xb),
+			math.max(xa, xb),
+			0,
+			H1,
+			-hw,
+			-hw + RECESS_DEPTH,
+			BRICK,
+			Enum.Material.Brick
+		)
+	end
+	box(m, "PorchFloor", -RECESS_HALF, RECESS_HALF, 0, PAVE_Y, -hw, -hw + RECESS_DEPTH, TILE, Enum.Material.Concrete)
+
+	-- glass-block strip under the concrete lintel band, with a few small dark windows in it
+	local facade = folder(m, "Facade")
+	local function glassBlocks(x0: number, x1: number, fFace: number, dir: number)
+		local n = math.max(1, math.floor((x1 - x0) / 4.4))
 		local w = (x1 - x0) / n
 		for i = 0, n - 1 do
-			local cx = x0 + (i + 0.5) * w
-			local pane = part(
-				windows,
-				"Window",
-				Vector3.new((w - 0.5) * S, (y1 - y0) * S, 0.3),
-				at(cx, (y0 + y1) / 2, f),
-				C.glass,
-				Enum.Material.Glass
+			local a, c = x0 + i * w + 0.35, x0 + (i + 1) * w - 0.35
+			box(facade, "GlassBlocks", a, c, 2.3, 2.8, fFace, fFace + dir * 0.06, GLASS_BLOCK, Enum.Material.Glass)
+			local wx = (a + c) / 2 + (if i % 2 == 0 then -0.6 else 0.6)
+			box(
+				facade,
+				"SmallWindow",
+				wx - 0.55,
+				wx + 0.55,
+				2.36,
+				2.74,
+				fFace,
+				fFace + dir * 0.09,
+				FASCIA,
+				Enum.Material.Metal
 			)
-			pane.Reflectance = 0.15
-			part(
-				windows,
-				"Sill",
-				Vector3.new((w - 0.3) * S, 0.3, 0.8),
-				at(cx, y0 - 0.05, f),
-				C.concrete,
-				Enum.Material.Concrete
+			box(
+				facade,
+				"SmallPane",
+				wx - 0.45,
+				wx + 0.45,
+				2.42,
+				2.68,
+				fFace,
+				fFace + dir * 0.11,
+				DARK_GLASS,
+				Enum.Material.Glass
 			)
 		end
 	end
-	windowRow(-hl + 1, hl - 1, 1.0, 2.3, -hw - 0.02, 3) -- back (car park side)
-	windowRow(-hl + 1, so - STAND_HALF - 2.5, 1.0, 2.3, hw + 0.02, 3) -- wing fronts
-	windowRow(so + STAND_HALF + 2.5, hl - 1, 1.0, 2.3, hw + 0.02, 3)
+	local function band(x0: number, x1: number, fFace: number, dir: number)
+		box(facade, "LintelBand", x0, x1, 2.8, H1, fFace, fFace + dir * 0.1, BAND, Enum.Material.Concrete)
+	end
+	-- back (car park)
+	for _, side in { -1, 1 } do
+		local xa, xb = side * (CLAD_HALF + 0.5), side * (hl - 0.4)
+		glassBlocks(math.min(xa, xb), math.max(xa, xb), -hw, -1)
+		local ba, bb = side * RECESS_HALF, side * hl
+		band(math.min(ba, bb), math.max(ba, bb), -hw, -1)
+	end
+	-- front (pitch side) of both wings, beside the stand
+	glassBlocks(-hl + 0.5, so - STAND_HALF - 0.8, hw, 1)
+	glassBlocks(so + STAND_HALF + 0.8, hl - 0.5, hw, 1)
+	band(-hl, so - STAND_HALF - 0.4, hw, 1)
+	band(so + STAND_HALF + 0.4, hl, hw, 1)
+	-- short ends
+	for _, side in { -1, 1 } do
+		local xf = side * hl
+		box(facade, "LintelBand", xf, xf + side * 0.1, 2.8, H1, -hw - 0.1, hw + 0.1, BAND, Enum.Material.Concrete)
+		box(facade, "GlassBlocks", xf, xf + side * 0.06, 2.3, 2.8, -hw + 2, hw - 2, GLASS_BLOCK, Enum.Material.Glass)
+	end
+	-- dark roof-edge fascia on the single-storey ends behind the wing terraces
+	for _, side in { -1, 1 } do
+		local xa, xb = side * UPPER_HALF, side * (hl + 0.1)
+		box(
+			facade,
+			"Fascia",
+			math.min(xa, xb),
+			math.max(xa, xb),
+			H1,
+			H1 + 0.4,
+			-hw - 0.12,
+			-hw + 0.3,
+			FASCIA,
+			Enum.Material.Metal
+		)
+	end
 
-	-- doors: under the stand (pitch side) and the main entrance on the car-park side
-	box(m, "PitchDoor", so - 1.3, so + 1.3, 0, 2.4, hw, hw + 0.15, C.frame, Enum.Material.Wood)
-	box(m, "MainEntrance", -2, 2, 0, 2.6, -hw - 0.15, -hw, C.glass, Enum.Material.Glass)
-	box(m, "EntranceCanopy", -3.5, 3.5, 2.8, 3.1, -hw - 2.5, -hw, C.frame, Enum.Material.Metal)
+	-- doors + lamps: red doors at both ends of the cladding, main entrance at the back of the porch
+	local doors = folder(m, "Doors")
+	local function door(x: number, width: number, fFace: number, dir: number, color: Color3, name: string)
+		box(
+			doors,
+			name .. "Frame",
+			x - width / 2 - 0.1,
+			x + width / 2 + 0.1,
+			0,
+			2.45,
+			fFace,
+			fFace + dir * 0.08,
+			FASCIA,
+			Enum.Material.Metal
+		)
+		box(
+			doors,
+			name,
+			x - width / 2,
+			x + width / 2,
+			0,
+			2.35,
+			fFace,
+			fFace + dir * 0.12,
+			color,
+			Enum.Material.SmoothPlastic
+		)
+		if width > 1.2 then
+			box(
+				doors,
+				name .. "Split",
+				x - 0.03,
+				x + 0.03,
+				0,
+				2.35,
+				fFace,
+				fFace + dir * 0.14,
+				FASCIA,
+				Enum.Material.Metal
+			)
+		end
+		for _, dx in { -0.35, 0.35 } do
+			box(
+				doors,
+				"Handle",
+				x + dx - 0.02,
+				x + dx + 0.02,
+				1.0,
+				1.3,
+				fFace,
+				fFace + dir * 0.2,
+				STEEL,
+				Enum.Material.Metal
+			)
+		end
+	end
+	local function wallLamp(x: number, y: number, fFace: number, dir: number)
+		local globe = part(
+			doors,
+			"WallLamp",
+			Vector3.new(0.3 * S, 0.3 * S, 0.3 * S),
+			at(x, y, fFace + dir * 0.2),
+			Color3.fromRGB(255, 250, 235),
+			Enum.Material.Neon
+		)
+		globe.Shape = Enum.PartType.Ball
+	end
+	local fPorch = -hw + RECESS_DEPTH
+	door(0, 1.8, fPorch, -1, DOOR_RED, "MainEntrance")
+	for _, dx in { -2.6, 2.6 } do -- dark glass panels beside the main doors
+		box(
+			doors,
+			"EntranceGlass",
+			dx - 1.2,
+			dx + 1.2,
+			0.1,
+			2.5,
+			fPorch,
+			fPorch - 0.06,
+			DARK_GLASS,
+			Enum.Material.Glass
+		)
+	end
+	wallLamp(-1.4, 2.5, fPorch, -1)
+	wallLamp(1.4, 2.5, fPorch, -1)
+	for _, side in { -1, 1 } do
+		local x = side * (RECESS_HALF + 2)
+		door(x, 1.8, -hw, -1, DOOR_RED, "SideEntrance")
+		wallLamp(x + side * 1.4, 2.5, -hw, -1)
+	end
+	-- pitch-level door under the balcony, between the two middle tier blocks
+	door(so, 2.0, hw, 1, Color3.fromRGB(110, 45, 35), "PitchDoor")
 
-	-- ── upper floor ──
+	-- ── upper storey (car-park side): buff end blocks + rust-red cladding ──
 	local upper = folder(m, "Upper")
 	local fBackFront = hw - TERRACE_DEPTH -- front face of the upper back block
 	local fGlass = hw - BALCONY_DEPTH -- canteen glass line
-	box(upper, "BackBlock", -UPPER_HALF, UPPER_HALF, H1, H2, -hw, fBackFront, C.brick, Enum.Material.Brick)
+	box(upper, "BackBlock", -UPPER_HALF, UPPER_HALF, H1, H2, -hw, fBackFront, BUFF, Enum.Material.Brick)
+	local fClad = -hw - CLAD_OVERHANG
+	local clad = box(
+		upper,
+		"Cladding",
+		-CLAD_HALF,
+		CLAD_HALF,
+		H1 - 0.15,
+		H2 - 0.4,
+		fClad,
+		-hw,
+		CLADDING,
+		Enum.Material.WoodPlanks
+	)
+	clad.Name = "Cladding"
+	-- horizontal board joints
+	for k = 1, 9 do
+		local y = H1 - 0.15 + k * (H2 - 0.4 - H1 + 0.15) / 10
+		box(
+			upper,
+			"BoardJoint",
+			-CLAD_HALF,
+			CLAD_HALF,
+			y - 0.025,
+			y + 0.025,
+			fClad - 0.02,
+			fClad + 0.05,
+			Color3.fromRGB(110, 46, 30),
+			Enum.Material.Wood
+		)
+	end
+	-- small high windows in the cladding
+	for _, x in { -5, 4.5 } do
+		box(
+			upper,
+			"CladWindowFrame",
+			x - 1.1,
+			x + 1.1,
+			5.55,
+			6.15,
+			fClad - 0.06,
+			fClad + 0.02,
+			FASCIA,
+			Enum.Material.Metal
+		)
+		box(
+			upper,
+			"CladWindow",
+			x - 1.0,
+			x + 1.0,
+			5.6,
+			6.1,
+			fClad - 0.08,
+			fClad + 0.02,
+			DARK_GLASS,
+			Enum.Material.Glass
+		)
+	end
+	-- square red-framed windows in the buff end blocks, two per block
+	local function squareWindow(x: number, yc: number, fFace: number, dir: number)
+		box(
+			upper,
+			"WindowFrame",
+			x - 0.75,
+			x + 0.75,
+			yc - 0.75,
+			yc + 0.75,
+			fFace,
+			fFace + dir * 0.08,
+			FRAME_RED,
+			Enum.Material.Wood
+		)
+		box(
+			upper,
+			"WindowPane",
+			x - 0.6,
+			x + 0.6,
+			yc - 0.6,
+			yc + 0.6,
+			fFace,
+			fFace + dir * 0.1,
+			DARK_GLASS,
+			Enum.Material.Glass
+		).Reflectance =
+			0.15
+		box(
+			upper,
+			"WindowSill",
+			x - 0.85,
+			x + 0.85,
+			yc - 0.85,
+			yc - 0.75,
+			fFace,
+			fFace + dir * 0.25,
+			C.concrete,
+			Enum.Material.Concrete
+		)
+	end
+	for _, side in { -1, 1 } do
+		squareWindow(side * 15.5, 5.2, -hw, -1)
+		squareWindow(side * 18.5, 5.2, -hw, -1)
+		-- buff end walls get one window too
+		local xe = side * UPPER_HALF
+		box(upper, "WindowFrame", xe, xe + side * 0.08, 4.45, 5.95, -hw + 2.2, -hw + 3.7, FRAME_RED, Enum.Material.Wood)
+		box(upper, "WindowPane", xe, xe + side * 0.1, 4.6, 5.8, -hw + 2.35, -hw + 3.55, DARK_GLASS, Enum.Material.Glass)
+	end
+	-- dark roof fascia around the upper block (follows the cladding overhang)
+	for _, side in { -1, 1 } do
+		local xa, xb = side * CLAD_HALF, side * (UPPER_HALF + 0.1)
+		box(
+			upper,
+			"Fascia",
+			math.min(xa, xb),
+			math.max(xa, xb),
+			H2 - 0.4,
+			H2 + 0.05,
+			-hw - 0.1,
+			-hw,
+			FASCIA,
+			Enum.Material.Metal
+		)
+		local xe = side * UPPER_HALF
+		box(
+			upper,
+			"Fascia",
+			xe,
+			xe + side * 0.1,
+			H2 - 0.4,
+			H2 + 0.05,
+			-hw - 0.1,
+			fBackFront + 0.1,
+			FASCIA,
+			Enum.Material.Metal
+		)
+	end
+	box(
+		upper,
+		"Fascia",
+		-CLAD_HALF - 0.05,
+		CLAD_HALF + 0.05,
+		H2 - 0.4,
+		H2 + 0.05,
+		fClad - 0.1,
+		-hw,
+		FASCIA,
+		Enum.Material.Metal
+	)
+	if opts.logoImage then
+		local shield = part(
+			upper,
+			"CladdingLogo",
+			Vector3.new(1.4 * S, 1.4 * S, 0.2),
+			at(CLAD_HALF - 2.5, 5.4, fClad - 0.15),
+			Color3.new(1, 1, 1),
+			Enum.Material.SmoothPlastic
+		)
+		shield.Transparency = 1
+		Geo.decal(shield, Enum.NormalId.Front, opts.logoImage)
+	end
+
+	-- ── upper storey (pitch side): canteen glass between buff piers, glass wing pavilions ──
 	-- canteen interior (seen through the glass) + warm light
 	local interior = box(
 		upper,
@@ -143,43 +498,24 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 	warm.Range = 14
 	warm.Brightness = 1.2
 	warm.Parent = interior
-	-- canteen glass front with brick piers and dark mullions
+	-- glass curtain wall with red-brown mullions and a transom
+	local function curtain(x0: number, x1: number, y0: number, y1: number, f: number)
+		local pane = box(upper, "CurtainGlass", x0, x1, y0, y1, f - 0.05, f + 0.05, C.glass, Enum.Material.Glass)
+		pane.Transparency = 0.35
+		pane.Reflectance = 0.2
+		local n = math.max(1, math.floor((x1 - x0) / 1.6))
+		for k = 1, n - 1 do
+			local mx = x0 + k * (x1 - x0) / n
+			box(upper, "Mullion", mx - 0.06, mx + 0.06, y0, y1, f, f + 0.12, FRAME_RED, Enum.Material.Wood)
+		end
+		box(upper, "Transom", x0, x1, y0 + 2.3, y0 + 2.42, f, f + 0.12, FRAME_RED, Enum.Material.Wood)
+		box(upper, "FrameBottom", x0, x1, y0, y0 + 0.12, f, f + 0.14, FRAME_RED, Enum.Material.Wood)
+	end
 	local piers = { -CENTRE_HALF, -6.5, 0, 6.5, CENTRE_HALF }
 	for i, x in piers do
-		box(upper, "Pier", x - 0.6, x + 0.6, H1, H2, fGlass - 0.6, fGlass + 0.15, C.brick, Enum.Material.Brick)
+		box(upper, "Pier", x - 0.6, x + 0.6, H1, H2, fGlass - 0.6, fGlass + 0.15, BUFF_PIER, Enum.Material.Brick)
 		if i < #piers then
-			local x0, x1 = x + 0.6, piers[i + 1] - 0.6
-			local pane = box(
-				upper,
-				"CanteenGlass",
-				x0,
-				x1,
-				H1,
-				H2 - 0.6,
-				fGlass - 0.05,
-				fGlass + 0.05,
-				C.glass,
-				Enum.Material.Glass
-			)
-			pane.Transparency = 0.35
-			pane.Reflectance = 0.2
-			local n = math.floor((x1 - x0) / 1.6)
-			for k = 1, n - 1 do
-				local mx = x0 + k * (x1 - x0) / n
-				box(
-					upper,
-					"Mullion",
-					mx - 0.06,
-					mx + 0.06,
-					H1,
-					H2 - 0.6,
-					fGlass,
-					fGlass + 0.12,
-					C.frame,
-					Enum.Material.Metal
-				)
-			end
-			box(upper, "Transom", x0, x1, H1 + 2.3, H1 + 2.42, fGlass, fGlass + 0.12, C.frame, Enum.Material.Metal)
+			curtain(x + 0.6, piers[i + 1] - 0.6, H1 + 0.25, H2 - 0.6, fGlass)
 		end
 	end
 	box(
@@ -191,13 +527,16 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 		H2,
 		fGlass - 0.6,
 		fGlass + 0.2,
-		C.frame,
+		FASCIA,
 		Enum.Material.Metal
 	)
-	-- wing rooms behind the terraces: glass fronts facing the terraces
+	-- wing pavilions behind the terraces: glass fronts, buff end piers, dark fascia
 	for _, side in { -1, 1 } do
 		local x0, x1 = side * CENTRE_HALF, side * UPPER_HALF
-		windowRow(math.min(x0, x1) + 0.5, math.max(x0, x1) - 0.5, H1 + 0.4, H2 - 0.9, fBackFront + 0.02, 2.4)
+		local lo, hi = math.min(x0, x1), math.max(x0, x1)
+		curtain(lo + 0.3, hi - 0.3, H1 + 0.25, H2 - 0.5, fBackFront + 0.05)
+		box(upper, "EndPier", x1 - side * 1.2, x1, H1, H2, fBackFront, fBackFront + 0.2, BUFF_PIER, Enum.Material.Brick)
+		box(upper, "Fascia", lo, hi, H2 - 0.5, H2 + 0.05, fBackFront, fBackFront + 0.25, FASCIA, Enum.Material.Metal)
 		-- side walls of the canteen block towards the terraces
 		box(
 			upper,
@@ -208,11 +547,10 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 			H2,
 			fBackFront,
 			fGlass,
-			C.brick,
+			BUFF_PIER,
 			Enum.Material.Brick
 		)
 	end
-	windowRow(-UPPER_HALF + 1, UPPER_HALF - 1, H1 + 0.9, H2 - 0.9, -hw - 0.02, 3) -- back upper windows
 
 	-- ── roof: membrane, solar panels, snow ──
 	local roof = folder(m, "Roof")
@@ -253,21 +591,8 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 				false
 		end
 	end
-	-- low wing roofs = terrace decks
+	-- single-storey roofs at the back ends
 	for _, side in { -1, 1 } do
-		local xa, xb = side * CENTRE_HALF, side * hl
-		box(
-			m,
-			"TerraceDeck",
-			math.min(xa, xb),
-			math.max(xa, xb),
-			H1,
-			H1 + 0.25,
-			fBackFront,
-			hw,
-			Color3.fromRGB(176, 168, 156),
-			Enum.Material.Concrete
-		)
 		local xe, xf = side * UPPER_HALF, side * hl
 		box(
 			m,
@@ -282,30 +607,50 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 			Enum.Material.Slate
 		)
 	end
+
+	-- ── terraces: wooden decking, glass balustrade, wicker furniture ──
+	local terrace = folder(m, "Terraces")
+	for _, side in { -1, 1 } do
+		local xa, xb = side * CENTRE_HALF, side * hl
+		box(
+			terrace,
+			"TerraceDeck",
+			math.min(xa, xb),
+			math.max(xa, xb),
+			H1,
+			H1 + 0.2,
+			fBackFront,
+			hw,
+			DECK,
+			Enum.Material.WoodPlanks
+		)
+	end
+	box(terrace, "Balcony", -CENTRE_HALF, CENTRE_HALF, H1, H1 + 0.2, fGlass, hw, DECK, Enum.Material.WoodPlanks)
+	-- grey concrete slab edge along the front (as in the club photo)
 	box(
-		m,
-		"Balcony",
-		-CENTRE_HALF,
-		CENTRE_HALF,
-		H1,
-		H1 + 0.25,
-		fGlass,
+		terrace,
+		"SlabEdge",
+		-hl,
+		hl,
+		H1 - 0.3,
+		H1 + 0.2,
 		hw,
-		Color3.fromRGB(176, 168, 156),
+		hw + 0.1,
+		Color3.fromRGB(150, 150, 148),
 		Enum.Material.Concrete
 	)
 
-	-- railings: glass + steel along the whole first-floor front and the wing ends
+	-- railings: glass panels between steel posts with a stainless top rail
 	local rails = folder(m, "Railings")
+	local deckY = H1 + 0.2
 	local function railing(x0: number, f0: number, x1: number, f1: number)
 		local len = math.sqrt((x1 - x0) ^ 2 + (f1 - f0) ^ 2)
-		local cf = at((x0 + x1) / 2, H1 + 0.25 + 0.55, (f0 + f1) / 2)
-			* CFrame.Angles(0, -math.atan2(f1 - f0, x1 - x0), 0)
+		local cf = at((x0 + x1) / 2, deckY + 0.55, (f0 + f1) / 2) * CFrame.Angles(0, -math.atan2(f1 - f0, x1 - x0), 0)
 		local glass = part(
 			rails,
 			"RailGlass",
-			Vector3.new(len * S, 1.0 * S, 0.2),
-			cf,
+			Vector3.new(len * S, 0.95 * S, 0.2),
+			cf * CFrame.new(0, -0.05 * S, 0),
 			Color3.fromRGB(200, 220, 230),
 			Enum.Material.Glass
 		)
@@ -314,22 +659,55 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 			rails,
 			"RailTop",
 			Vector3.new(len * S, 0.25, 0.5),
-			cf * CFrame.new(0, 0.55 * S, 0),
-			C.metal,
+			cf * CFrame.new(0, 0.5 * S, 0),
+			STEEL,
 			Enum.Material.Metal
 		)
+		local n = math.max(1, math.floor(len / 2.5))
+		for k = 0, n do
+			part(
+				rails,
+				"RailPost",
+				Vector3.new(0.3, 1.1 * S, 0.3),
+				cf * CFrame.new((-len / 2 + k * len / n) * S, -0.05 * S, 0),
+				STEEL,
+				Enum.Material.Metal
+			)
+		end
 	end
-	-- front railing with openings where the centre and side stairs arrive
-	railing(-hl, hw, so - STAND_HALF - 2, hw)
-	railing(so - STAND_HALF, hw, so - PASSAGE_HALF - 2, hw)
-	railing(so + PASSAGE_HALF + 2, hw, so + STAND_HALF, hw)
-	railing(so + STAND_HALF + 2, hw, hl, hw)
+	-- front railing with openings where the two stairways arrive
+	local s0, s1 = so - STAIR_X - STAIR_HALF, so - STAIR_X + STAIR_HALF
+	local s2, s3 = so + STAIR_X - STAIR_HALF, so + STAIR_X + STAIR_HALF
+	railing(-hl, hw, s0, hw)
+	railing(s1, hw, s2, hw)
+	railing(s3, hw, hl, hw)
 	railing(-hl, fBackFront, -hl, hw)
 	railing(hl, fBackFront, hl, hw)
+	-- the NE wing terrace railing is also visible from the car park, on top of the single storey
+	railing(-hl, -hw, -hl, fBackFront)
+	railing(hl, -hw, hl, fBackFront)
 
-	-- terrace furniture
+	-- wicker chairs around round tables, plus steel bins
 	local furniture = folder(m, "TerraceFurniture")
-	local rattan = Color3.fromRGB(150, 110, 70)
+	local function chair(x: number, f: number, facing: number)
+		local cf = at(x, deckY, f) * CFrame.Angles(0, facing, 0)
+		part(
+			furniture,
+			"ChairSeat",
+			Vector3.new(0.55 * S, 0.45 * S, 0.55 * S),
+			cf * CFrame.new(0, 0.225 * S, 0),
+			RATTAN,
+			Enum.Material.Fabric
+		)
+		part(
+			furniture,
+			"ChairBack",
+			Vector3.new(0.55 * S, 0.5 * S, 0.12 * S),
+			cf * CFrame.new(0, 0.7 * S, 0.24 * S),
+			RATTAN,
+			Enum.Material.Fabric
+		)
+	end
 	for _, side in { -1, 1 } do
 		for k = 0, 2 do
 			local x = side * (CENTRE_HALF + 2.5 + k * 3.5)
@@ -337,29 +715,41 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 				local top = part(
 					furniture,
 					"Table",
-					Vector3.new(1.0 * S, 0.1 * S, 1.0 * S),
-					at(x, H1 + 0.25 + 0.75, f),
-					Color3.fromRGB(60, 60, 60),
-					Enum.Material.Metal
+					Vector3.new(0.08 * S, 0.9 * S, 0.9 * S),
+					at(x, deckY + 0.74, f) * CFrame.Angles(0, 0, math.rad(90)),
+					RATTAN,
+					Enum.Material.Fabric
 				)
 				top.Shape = Enum.PartType.Cylinder
-				top.CFrame = top.CFrame * CFrame.Angles(0, 0, math.rad(90))
-				top.Size = Vector3.new(0.1 * S, 1.0 * S, 1.0 * S)
-				for _, dx in { -0.8, 0.8 } do
-					part(
-						furniture,
-						"Chair",
-						Vector3.new(0.55 * S, 0.8 * S, 0.55 * S),
-						at(x + dx, H1 + 0.25 + 0.4, f),
-						rattan,
-						Enum.Material.Fabric
-					)
-				end
+				box(
+					furniture,
+					"TableLeg",
+					x - 0.08,
+					x + 0.08,
+					deckY,
+					deckY + 0.7,
+					f - 0.08,
+					f + 0.08,
+					FASCIA,
+					Enum.Material.Metal
+				)
+				chair(x - 0.8, f, math.rad(-90))
+				chair(x + 0.8, f, math.rad(90))
+				chair(x, f + 0.8, 0)
 			end
 		end
+		local bin = part(
+			furniture,
+			"Bin",
+			Vector3.new(1.0 * S, 0.4 * S, 0.4 * S),
+			at(side * (CENTRE_HALF + 0.6), deckY + 0.5, hw - 0.5) * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(70, 72, 75),
+			Enum.Material.Metal
+		)
+		bin.Shape = Enum.PartType.Cylinder
 	end
 
-	-- ── stand (tribune) ──
+	-- ── stand (tribune): four tier blocks, two stairways, central pitch door ──
 	local stand = folder(m, "Stand")
 	local tiers = 6
 	local tierDepth = STAND_DEPTH / tiers
@@ -370,15 +760,52 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 			box(stand, "Tier", x0, x1, 0, top, f0, f0 + tierDepth, C.concrete, Enum.Material.Concrete)
 			box(
 				stand,
-				"Bench",
-				x0 + 0.2,
-				x1 - 0.2,
+				"Seat",
+				x0,
+				x1,
 				top,
-				top + 0.42,
-				f0 + tierDepth * 0.45,
-				f0 + tierDepth * 0.85,
-				Color3.fromRGB(84, 72, 66),
-				Enum.Material.Wood
+				top + 0.12,
+				f0 + tierDepth * 0.35,
+				f0 + tierDepth,
+				SEAT,
+				Enum.Material.Concrete
+			)
+		end
+	end
+	-- dark brick side wall, ramped down towards the pitch, with a steel handrail on top
+	local function sideWall(x: number)
+		local t = 0.3
+		local base = H1 / tiers
+		box(stand, "SideWallBase", x - t / 2, x + t / 2, 0, base, hw, hw + STAND_DEPTH, BRICK, Enum.Material.Brick)
+		wedge(
+			stand,
+			"SideWall",
+			Vector3.new(t * S, H1 * S, STAND_DEPTH * S),
+			at(x, base + H1 / 2, hw + STAND_DEPTH / 2) * CFrame.Angles(0, math.pi, 0),
+			BRICK,
+			Enum.Material.Brick
+		)
+		bar(
+			stand,
+			"Handrail",
+			Vector3.new(x, H1 + base + 0.9, hw),
+			Vector3.new(x, base + 0.9, hw + STAND_DEPTH),
+			0.07,
+			STEEL
+		)
+		for _, k in { 0.15, 0.85 } do
+			local y = base + H1 * (1 - k)
+			box(
+				stand,
+				"RailPost",
+				x - 0.03,
+				x + 0.03,
+				y,
+				y + 0.9,
+				hw + k * STAND_DEPTH - 0.03,
+				hw + k * STAND_DEPTH + 0.03,
+				STEEL,
+				Enum.Material.Metal
 			)
 		end
 	end
@@ -388,27 +815,37 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 		for k = 1, steps do
 			local top = H1 * k / steps
 			local f0 = hw + STAND_DEPTH - k * d
-			box(stand, "Step", x0, x1, 0, top, f0, f0 + d, Color3.fromRGB(160, 158, 152), Enum.Material.Concrete)
+			box(stand, "Step", x0, x1, 0, top, f0, f0 + d, STAIR, Enum.Material.Concrete)
 		end
 		for _, x in { x0 + 0.1, x1 - 0.1 } do
-			local len = math.sqrt(STAND_DEPTH ^ 2 + H1 ^ 2)
-			local mid = at(x, H1 / 2 + 1.0, hw + STAND_DEPTH / 2)
-			part(
-				stand,
-				"Handrail",
-				Vector3.new(0.2, 0.2, len * S),
-				mid * CFrame.Angles(math.atan2(H1, STAND_DEPTH), 0, 0),
-				C.metal,
-				Enum.Material.Metal
-			)
+			bar(stand, "Handrail", Vector3.new(x, H1 + 0.9, hw), Vector3.new(x, 0.9, hw + STAND_DEPTH), 0.07, STEEL)
+			for _, k in { 0.1, 0.5, 0.9 } do
+				local y = H1 * (1 - k)
+				box(
+					stand,
+					"RailPost",
+					x - 0.03,
+					x + 0.03,
+					y,
+					y + 0.9,
+					hw + k * STAND_DEPTH - 0.03,
+					hw + k * STAND_DEPTH + 0.03,
+					STEEL,
+					Enum.Material.Metal
+				)
+			end
 		end
 	end
-	tierBlock(so - STAND_HALF, so - PASSAGE_HALF - 2)
-	tierBlock(so + PASSAGE_HALF + 2, so + STAND_HALF)
-	stairs(so - PASSAGE_HALF - 2, so - PASSAGE_HALF)
-	stairs(so + PASSAGE_HALF, so + PASSAGE_HALF + 2)
-	stairs(so - STAND_HALF - 2, so - STAND_HALF)
-	stairs(so + STAND_HALF, so + STAND_HALF + 2)
+	tierBlock(so - STAND_HALF, s0)
+	tierBlock(s1, so - PASSAGE_HALF)
+	tierBlock(so + PASSAGE_HALF, s2)
+	tierBlock(s3, so + STAND_HALF)
+	stairs(s0, s1)
+	stairs(s2, s3)
+	sideWall(so - STAND_HALF - 0.15)
+	sideWall(so + STAND_HALF + 0.15)
+	sideWall(so - PASSAGE_HALF + 0.15)
+	sideWall(so + PASSAGE_HALF - 0.15)
 	-- the passage to the pitch door
 	box(
 		stand,
@@ -500,20 +937,12 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 		end
 	end
 	-- white ribs between the sails: from the roof edge out to the sail tips
+	local function ribY(f: number): number
+		return H2 + (yFront - H2) * (f - fGlass) / (fFront - fGlass)
+	end
 	for s = 0, SAIL_COUNT do
 		local x = so - SAIL_HALF + s * sailW
-		local p0 = at(x, H2, fGlass).Position
-		local p1 = at(x, yFront, fFront).Position
-		local mid = (p0 + p1) / 2
-		local rib = part(
-			sails,
-			"Rib",
-			Vector3.new(0.35 * S, 0.35 * S, (p1 - p0).Magnitude),
-			CFrame.lookAt(mid, p1),
-			C.sail,
-			Enum.Material.Metal
-		)
-		rib.CanCollide = false
+		bar(sails, "Rib", Vector3.new(x, H2, fGlass), Vector3.new(x, yFront, fFront), 0.35, C.sail).CanCollide = false
 		part(
 			sails,
 			"Post",
@@ -522,14 +951,63 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 			C.sail,
 			Enum.Material.Metal
 		)
+		-- black loudspeakers and spotlights hung under the inner joints
+		if s > 0 and s < SAIL_COUNT then
+			local fs = hw + 1.5
+			local ys = ribY(fs)
+			box(
+				sails,
+				"SpeakerHanger",
+				x - 0.04,
+				x + 0.04,
+				ys - 0.5,
+				ys,
+				fs - 0.04,
+				fs + 0.04,
+				FASCIA,
+				Enum.Material.Metal
+			)
+			local speaker = part(
+				sails,
+				"Loudspeaker",
+				Vector3.new(0.4 * S, 0.6 * S, 0.4 * S),
+				at(x, ys - 0.8, fs) * CFrame.Angles(math.rad(-15), 0, 0),
+				Color3.fromRGB(25, 25, 28),
+				Enum.Material.SmoothPlastic
+			)
+			speaker.CanCollide = false
+			for _, fl in { hw + 4, hw + 7 } do
+				local yl = ribY(fl)
+				local spot = part(
+					sails,
+					"Spotlight",
+					Vector3.new(0.35 * S, 0.25 * S, 0.25 * S),
+					at(x, yl - 0.35, fl) * CFrame.Angles(0, 0, math.rad(90)) * CFrame.Angles(0, 0, 0),
+					Color3.fromRGB(60, 62, 66),
+					Enum.Material.Metal
+				)
+				spot.Shape = Enum.PartType.Cylinder
+				spot.CanCollide = false
+				local lens = part(
+					sails,
+					"SpotLens",
+					Vector3.new(0.03 * S, 0.22 * S, 0.22 * S),
+					at(x, yl - 0.53, fl) * CFrame.Angles(0, 0, math.rad(90)),
+					Color3.fromRGB(255, 244, 214),
+					Enum.Material.Neon
+				)
+				lens.Shape = Enum.PartType.Cylinder
+				lens.CanCollide = false
+			end
+		end
 	end
 
-	-- ── club banner on the balcony railing ──
+	-- ── club banner on the balcony railing, above the pitch door ──
 	local banner = part(
 		m,
 		"ClubBanner",
-		Vector3.new(9 * S, 1.1 * S, 0.3),
-		at(so - PASSAGE_HALF - 2 - 5, H1 + 0.25 + 0.55, hw + 0.25), -- on the railing, left of the centre stairs
+		Vector3.new(7 * S, 1.0 * S, 0.3),
+		at(so, deckY + 0.5, hw + 0.25),
 		Color3.fromRGB(180, 30, 35),
 		Enum.Material.Fabric
 	)
@@ -545,6 +1023,89 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 		)
 		logo.Transparency = 1
 		Geo.decal(logo, Enum.NormalId.Back, opts.logoImage)
+	end
+
+	-- ── car-park side: paved strip, bike racks, entrance path, bench, long hedge ──
+	local back = folder(m, "BackYard")
+	local fHedge = -hw - STRIP_DEPTH
+	box(back, "PavedStrip", -hl - 1, hl + 1, 0, PAVE_Y, fHedge, -hw, TILE, Enum.Material.Concrete)
+	box(
+		back,
+		"EntrancePath",
+		-PATH_HALF,
+		PATH_HALF,
+		0,
+		PAVE_Y,
+		fHedge - HEDGE_WIDTH - 1.5,
+		fHedge,
+		TILE,
+		Enum.Material.Concrete
+	)
+	for _, side in { -1, 1 } do
+		local xa, xb = side * PATH_HALF, side * (hl + 2)
+		local lo, hi = math.min(xa, xb), math.max(xa, xb)
+		box(back, "Hedge", lo, hi, 0, 1.1, fHedge - HEDGE_WIDTH, fHedge, HEDGE, Enum.Material.LeafyGrass)
+		box(
+			back,
+			"HedgeSnow",
+			lo + 0.05,
+			hi - 0.05,
+			1.1,
+			1.22,
+			fHedge - HEDGE_WIDTH + 0.1,
+			fHedge - 0.1,
+			C.snow,
+			Enum.Material.Snow
+		).CanCollide =
+			false
+	end
+	-- galvanised wheel-slot racks along the wall, inverted-U staples near the entrance
+	local galv = Color3.fromRGB(180, 182, 185)
+	for _, side in { -1, 1 } do
+		local xa, xb = side * (CLAD_HALF + 4.5), side * (hl - 1)
+		local lo, hi = math.min(xa, xb), math.max(xa, xb)
+		box(back, "RackRail", lo, hi, PAVE_Y, PAVE_Y + 0.06, -hw - 1.0, -hw - 0.94, galv, Enum.Material.Metal)
+		local n = math.floor((hi - lo) / 0.55)
+		for k = 0, n do
+			local x = lo + k * (hi - lo) / n
+			box(back, "RackSlot", x - 0.015, x + 0.015, PAVE_Y, 0.5, -hw - 1.2, -hw - 0.5, galv, Enum.Material.Metal)
+		end
+		for k = 0, 4 do
+			local x = side * (CLAD_HALF + 0.3 + k * 0.9)
+			local fa, fb = -hw - 2.2, -hw - 1.4
+			box(back, "StapleLeg", x - 0.025, x + 0.025, 0, 0.8, fa - 0.025, fa + 0.025, galv, Enum.Material.Metal)
+			box(back, "StapleLeg", x - 0.025, x + 0.025, 0, 0.8, fb - 0.025, fb + 0.025, galv, Enum.Material.Metal)
+			box(back, "StapleTop", x - 0.025, x + 0.025, 0.75, 0.8, fa - 0.025, fb + 0.025, galv, Enum.Material.Metal)
+		end
+	end
+	-- wooden bench beside the entrance path
+	local bx, bf = PATH_HALF + 1.4, fHedge + 0.7
+	box(
+		back,
+		"BenchSeat",
+		bx - 0.9,
+		bx + 0.9,
+		0.42,
+		0.47,
+		bf - 0.22,
+		bf + 0.22,
+		Color3.fromRGB(110, 70, 45),
+		Enum.Material.WoodPlanks
+	)
+	box(
+		back,
+		"BenchBack",
+		bx - 0.9,
+		bx + 0.9,
+		0.55,
+		0.85,
+		bf + 0.22,
+		bf + 0.27,
+		Color3.fromRGB(110, 70, 45),
+		Enum.Material.WoodPlanks
+	)
+	for _, dx in { -0.75, 0.75 } do
+		box(back, "BenchLeg", bx + dx - 0.04, bx + dx + 0.04, 0, 0.85, bf - 0.2, bf + 0.27, FASCIA, Enum.Material.Metal)
 	end
 
 	-- ── surroundings measured on the aerial photo ──
@@ -725,7 +1286,7 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 	local blockers: { Geo.Box } = {
 		{ cx = b.cx, cy = b.cy, L = b.L + 12, W = b.W + 2 * (STAND_DEPTH + 4), a = b.a },
 	}
-	local backX, backF = 0, -hw - 10
+	local backX, backF = -10, -hw - 10 -- beside the entrance path, not on it
 	local treeCF = at(backX, 0, backF)
 	local tw = treeCF.Position
 	-- spawn on the walkway in front of the stand passage, facing the pitch
