@@ -234,6 +234,45 @@ end
 
 -- ── Santa + ball animation ────────────────────────────────────────────────
 
+-- the detailed keeper's clips (the built fallback Santa has no Animator and just tilts)
+local santaAnimator: Animator? = nil
+local santaTracks: { [string]: AnimationTrack } = {}
+
+local function santaTrack(santa: Model, id: string): AnimationTrack?
+	local hum = santa:FindFirstChildOfClass("Humanoid")
+	local animator = hum and hum:FindFirstChildOfClass("Animator")
+	if not animator then
+		return nil
+	end
+	if animator ~= santaAnimator then
+		santaAnimator = animator
+		santaTracks = {}
+	end
+	local tr = santaTracks[id]
+	if not tr then
+		local ok, res = pcall(function()
+			local a = Instance.new("Animation")
+			a.AnimationId = id
+			return (animator :: Animator):LoadAnimation(a)
+		end)
+		if not ok then
+			return nil
+		end
+		tr = res
+		tr.Looped = false
+		santaTracks[id] = tr
+	end
+	return tr
+end
+
+local function stopSantaClips(fade: number)
+	for _, tr in santaTracks do
+		if tr.IsPlaying then
+			tr:Stop(fade)
+		end
+	end
+end
+
 local function stopSway()
 	if santaSway then
 		santaSway:Disconnect()
@@ -521,6 +560,7 @@ local function onTurn(data: { [string]: any })
 		end
 	end
 	local santa = data.santa
+	stopSantaClips(0.2)
 	startSway(if typeof(santa) == "Instance" and santa:IsA("Model") then santa else nil, data.santaHome)
 
 	drawBoard(data.board, data.shots)
@@ -561,6 +601,9 @@ local function onKick(data: { [string]: any })
 	local santaHome = data.santaHome :: CFrame
 	local flight = data.flight :: number
 	local react = 0.12
+	local dive = if santa and type(data.santaAnim) == "string" then santaTrack(santa, data.santaAnim) else nil
+	local cheer = if santa and type(data.santaCheer) == "string" then santaTrack(santa, data.santaCheer) else nil
+	local diveStarted, gotUp, cheered = false, false, false
 	local close = nearSpot(data)
 	if close then
 		playSound(KICK, 1.5, 0.8)
@@ -593,7 +636,22 @@ local function onKick(data: { [string]: any })
 			spin += dt * 14
 			ball.CFrame = CFrame.new(pos) * CFrame.Angles(spin, spin * 0.3, 0)
 		end
-		-- Santa: wait a moment, dive, lie there, get up
+		-- Santa: wait a moment, dive (the clip's reach lands when the ball arrives), lie there, get up, maybe cheer
+		if dive and not diveStarted and t >= react then
+			diveStarted = true
+			stopSantaClips(0.1)
+			dive:Play(0.1)
+			dive:AdjustSpeed((tonumber(data.santaPeak) or 1.5) / math.max(flight - react, 0.2))
+		end
+		if dive and not gotUp and t >= flight + 1.3 then
+			gotUp = true
+			dive:Stop(0.4)
+		end
+		if cheer and not cheered and t >= flight + 1.6 then
+			cheered = true
+			cheer:Play(0.2)
+			cheer:AdjustSpeed(1.3)
+		end
 		if santa and santa.Parent then
 			local cf
 			if t < react then
@@ -665,6 +723,9 @@ local function onDone()
 	end
 	stopAim()
 	stopSway()
+	stopSantaClips(0)
+	santaAnimator = nil
+	santaTracks = {}
 	turnBanner.Visible = false
 	boardFrame.Visible = false
 	giveCameraBack()

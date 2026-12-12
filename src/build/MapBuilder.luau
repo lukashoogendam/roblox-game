@@ -17,6 +17,7 @@ local Statue = require(script.Parent.Statue)
 local ModeHub = require(script.Parent.ModeHub)
 local GiftSafe = require(script.Parent.GiftSafe)
 local Signposts = require(script.Parent.Signposts)
+local Sleigh = require(script.Parent.Sleigh)
 local Kerstwinkel = require(script.Parent.Kerstwinkel)
 local Obby = require(script.Parent.Obby)
 
@@ -676,6 +677,11 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 	table.insert(fixed, safeBox)
 	-- Cadeautjesjacht: delivery ring and Kerstwinkel market stall on the open grass north of the tree
 	for _, bl in Kerstwinkel.Build(root, tx, ty, SHOP_DIR[1], SHOP_DIR[2]) do
+		table.insert(blockers, bl)
+		table.insert(fixed, bl)
+	end
+	-- Santa's sleigh with reindeer by the tree (stored Creator Store model; skipped when it is missing)
+	for _, bl in Sleigh.Build(root, tx, ty) do
 		table.insert(blockers, bl)
 		table.insert(fixed, bl)
 	end

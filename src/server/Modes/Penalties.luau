@@ -56,6 +56,24 @@ local GLOVE_Y = SHOULDER_Y + GLOVE_AT * math.cos(ARM_ANGLE)
 local GLOVE_R = math.sqrt(GLOVE_X * GLOVE_X + GLOVE_Y * GLOVE_Y)
 local GLOVE_ALPHA = math.atan2(GLOVE_X, GLOVE_Y)
 
+-- The detailed keeper: an R15 Santa from the Creator Store stored in ServerStorage.Assets.SantaKeeper (not in git,
+-- like ChampionStatue), with dive / catch / cheer clips made with Studio's animation generator. Without the asset
+-- the built Santa above keeps goal, diving by tilting.
+local KEEPER_SCALE = 1.15
+local KEEPER_HIP = 2.99 -- HumanoidRootPart above his feet at scale 1
+local KEEPER_ANIMS = {
+	diveLeft = "rbxassetid://84323766225978", -- to his own left = the shooter's right
+	diveRight = "rbxassetid://129511784362306",
+	catch = "rbxassetid://112172592284858", -- jumps up, catches against his chest
+	cheer = "rbxassetid://120912938131488",
+}
+-- measured in a play test: clip time of the reach, and where his hands are then (root space, scale 1, X = his right)
+local KEEPER_CLIPS: { [string]: { peak: number, hand: Vector3 } } = {
+	diveLeft = { peak = 1.6, hand = Vector3.new(-3.4, -1.75, -1.0) },
+	diveRight = { peak = 1.8, hand = Vector3.new(2.85, -1.7, -1.0) },
+	catch = { peak = 1.1, hand = Vector3.new(0.4, 0.55, -2.0) },
+}
+
 local SANTA_RED = Color3.fromRGB(196, 22, 28)
 local FUR = Color3.fromRGB(250, 250, 246)
 local SKIN = Color3.fromRGB(240, 196, 160)
@@ -140,6 +158,41 @@ local function quiet(p: BasePart)
 	p.CanQuery = false
 	p.CanTouch = false
 	p.CastShadow = true
+end
+
+-- speech bubble above Santa's head ("Ho ho ho!")
+local function speechBubble(head: BasePart): TextLabel
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "Speech"
+	bb.Size = UDim2.fromOffset(240, 64)
+	bb.StudsOffsetWorldSpace = Vector3.new(0, 4.2, 0)
+	bb.MaxDistance = 220
+	bb.LightInfluence = 0
+	bb.Parent = head
+	local t = Instance.new("TextLabel")
+	t.Size = UDim2.fromScale(1, 1)
+	t.BackgroundColor3 = Color3.new(1, 1, 1)
+	t.TextColor3 = Color3.fromRGB(150, 10, 34)
+	t.Font = Enum.Font.GothamBlack
+	t.TextScaled = true
+	t.Text = "Ho ho ho! Kom maar op!"
+	t.Parent = bb
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 10)
+	pad.PaddingRight = UDim.new(0, 10)
+	pad.PaddingTop = UDim.new(0, 6)
+	pad.PaddingBottom = UDim.new(0, 6)
+	pad.Parent = t
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 16)
+	corner.Parent = t
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(200, 16, 46)
+	stroke.Thickness = 3
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Parent = t
+
+	return t
 end
 
 -- Santa as plain anchored parts around an invisible Root at the pelvis (Model.PrimaryPart)
@@ -244,40 +297,54 @@ local function buildSanta(parent: Instance, home: CFrame): (Model, TextLabel)
 	)
 	add("PomPom", BALL, Vector3.new(0.6, 0.6, 0.6), CFrame.new(0.85, 5.75, -0.3), FUR, Enum.Material.Fabric)
 
-	-- speech bubble ("Ho ho ho!")
-	local head = m:FindFirstChild("Head") :: BasePart
-	local bb = Instance.new("BillboardGui")
-	bb.Name = "Speech"
-	bb.Size = UDim2.fromOffset(240, 64)
-	bb.StudsOffsetWorldSpace = Vector3.new(0, 4.2, 0)
-	bb.MaxDistance = 220
-	bb.LightInfluence = 0
-	bb.Parent = head
-	local t = Instance.new("TextLabel")
-	t.Size = UDim2.fromScale(1, 1)
-	t.BackgroundColor3 = Color3.new(1, 1, 1)
-	t.TextColor3 = Color3.fromRGB(150, 10, 34)
-	t.Font = Enum.Font.GothamBlack
-	t.TextScaled = true
-	t.Text = "Ho ho ho! Kom maar op!"
-	t.Parent = bb
-	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 10)
-	pad.PaddingRight = UDim.new(0, 10)
-	pad.PaddingTop = UDim.new(0, 6)
-	pad.PaddingBottom = UDim.new(0, 6)
-	pad.Parent = t
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 16)
-	corner.Parent = t
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = Color3.fromRGB(200, 16, 46)
-	stroke.Thickness = 3
-	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	stroke.Parent = t
-
 	m.Parent = parent
-	return m, t
+	return m, speechBubble(m:FindFirstChild("Head") :: BasePart)
+end
+
+-- the stored detailed keeper with his root at `home`; also returns root -> model pivot (PivotTo takes pivots);
+-- nil when the asset is missing or broken
+local function loadKeeper(parent: Instance, home: CFrame): (Model?, TextLabel?, CFrame)
+	local ServerStorage = game:GetService("ServerStorage")
+	local assets = ServerStorage:FindFirstChild("Assets")
+	local src = assets and assets:FindFirstChild("SantaKeeper")
+	local hum = src and src:FindFirstChildWhichIsA("Humanoid", true)
+	if not (src and hum and hum.Parent and hum.Parent:IsA("Model")) then
+		return nil, nil, CFrame.identity
+	end
+	local rig = (hum.Parent :: Model):Clone()
+	local hrp = rig:FindFirstChild("HumanoidRootPart")
+	local head = rig:FindFirstChild("Head")
+	if not (hrp and hrp:IsA("BasePart") and head and head:IsA("BasePart")) then
+		rig:Destroy()
+		return nil, nil, CFrame.identity
+	end
+	rig.Name = "Kerstman"
+	rig.PrimaryPart = hrp
+	rig.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+	for _, d in rig:GetDescendants() do
+		if d:IsA("LuaSourceContainer") then
+			d:Destroy()
+		elseif d:IsA("BasePart") then
+			-- only the root is anchored; the limbs hang on the rig's kinematic joints so the clips can move them
+			d.Anchored = d == hrp
+			d.CanCollide = false
+			d.CanTouch = false
+			d.CanQuery = false
+		end
+	end
+	local h = rig:FindFirstChildOfClass("Humanoid") :: Humanoid
+	h.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	h.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+	if not h:FindFirstChildOfClass("Animator") then
+		Instance.new("Animator").Parent = h
+	end
+	rig:ScaleTo(rig:GetScale() * KEEPER_SCALE)
+	local toPivot = hrp.CFrame:ToObjectSpace(rig:GetPivot()) -- this rig's pivot sits at his feet
+	rig:PivotTo(home * toPivot)
+	rig.Parent = parent
+	local speech = speechBubble(head)
+	speech.Parent.StudsOffsetWorldSpace = Vector3.new(0, 2.6, 0)
+	return rig, speech, toPivot
 end
 
 local function buildBall(parent: Instance, cf: CFrame): Part
@@ -457,12 +524,22 @@ function Mode.start(ctx: any)
 	folder.Parent = workspace
 	local spot = g.mouth + g.d * SPOT_DISTANCE
 	local ballHome = CFrame.new(spot + UP * (BALL_SIZE / 2 + 0.02))
-	local santaHome = g.frame * CFrame.new(0, PELVIS, SANTA_Z)
-	local santa, speech = buildSanta(folder, santaHome)
+	-- the detailed keeper faces the shooter: his root turned half round in the goal frame
+	local rootHome = g.frame * CFrame.new(0, KEEPER_HIP * KEEPER_SCALE, SANTA_Z) * CFrame.Angles(0, math.pi, 0)
+	local rig, rigSpeech, toPivot = loadKeeper(folder, rootHome)
+	local santaHome = rootHome * toPivot -- clients move him with PivotTo, so everything sent is a pivot
+	local detailed = rig ~= nil
+	local santa: Model, speech: TextLabel
+	if rig and rigSpeech then
+		santa, speech = rig, rigSpeech
+	else
+		santaHome = g.frame * CFrame.new(0, PELVIS, SANTA_Z)
+		santa, speech = buildSanta(folder, santaHome)
+	end
 	local ball = buildBall(folder, ballHome)
 	local confetti = buildConfetti(folder, g.frame * CFrame.new(0, g.height + 0.6, -1), g.halfW * 2)
 	-- straight behind the ball (the shooter waits off to its left), high enough to look over the run-up
-	local camCF = CFrame.lookAt(spot + g.d * 13 + UP * 7.5, g.mouth + UP * (g.height * 0.4))
+	local camCF = CFrame.lookAt(spot + g.d * 13 + g.r * 3 + UP * 7.5, g.mouth + UP * (g.height * 0.4))
 
 	local function say(text: string)
 		speech.Text = text
@@ -629,7 +706,7 @@ function Mode.start(ctx: any)
 		local hrp = rootOf(p)
 		if hrp and hrp.Anchored then
 			local h = standHeight(p)
-			local foot = spot + g.d * 1.6 - g.r * 1.2 + UP * h
+			local foot = spot + g.d * 1.6 - g.r * 2 + UP * h
 			local to = CFrame.lookAt(foot, foot - g.d)
 			TweenService
 				:Create(hrp, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { CFrame = to })
@@ -692,39 +769,55 @@ function Mode.start(ctx: any)
 		local santaTarget: CFrame
 		local side = if x >= 0 then 1 else -1
 
-		local function dive(tx: number, ty: number, sgn: number): CFrame
+		-- Santa's pose when the ball arrives, the point where his hands are then, and the clip that gets him there
+		local function dive(tx: number, ty: number, sgn: number): (CFrame, Vector3, string?)
+			if detailed then
+				local clip = if sgn > 0 then "diveLeft" elseif sgn < 0 then "diveRight" else "catch"
+				local h = KEEPER_CLIPS[clip].hand * KEEPER_SCALE
+				local hand = Vector3.new(-h.X, h.Y, -h.Z) -- root space -> goal frame (he is turned half round)
+				local hip = KEEPER_HIP * KEEPER_SCALE
+				local rootX = tx - hand.X
+				local rootY = math.clamp(ty - hand.Y, if sgn == 0 then hip else hip * 0.95, g.height + 1.5)
+				local cf = F * CFrame.new(rootX, rootY, SANTA_Z) * CFrame.Angles(0, math.pi, 0) * toPivot
+				return cf, W(rootX + hand.X, rootY + hand.Y, SANTA_Z + hand.Z), clip
+			end
+			if sgn == 0 then
+				local rootY = math.clamp(ty - 1.3, PELVIS, PELVIS + 1.2)
+				return F * CFrame.new(tx, rootY, SANTA_Z), W(tx, rootY + 1.3, SANTA_Z + 1.1), nil
+			end
 			local h = math.clamp(ty * 0.45 + 1.2, 1.5, PELVIS)
 			local c = math.clamp((ty - h) / GLOVE_R, -0.4, 1)
 			local phi = math.acos(c)
 			local theta = phi - GLOVE_ALPHA
 			local xr = tx - sgn * GLOVE_R * math.sin(phi)
-			return F * CFrame.new(xr, h, SANTA_Z) * CFrame.Angles(0, 0, -sgn * theta)
+			return F * CFrame.new(xr, h, SANTA_Z) * CFrame.Angles(0, 0, -sgn * theta), W(tx, ty, SANTA_Z), nil
 		end
+		local santaClip: string?
 
 		if outcome == "save" then
 			if zone == 0 and math.abs(x) < 2.5 then
 				-- straight at him: he catches it against his chest, then lets it drop
-				local rootY = math.clamp(y - 1.3, PELVIS, PELVIS + 1.2)
-				santaTarget = F * CFrame.new(x, rootY, SANTA_Z)
-				local chest = W(x, rootY + 1.3, SANTA_Z + 1.1)
-				table.insert(segments, arcTo(chest, flight))
+				local hit
+				santaTarget, hit, santaClip = dive(x, y, 0)
+				table.insert(segments, arcTo(hit, flight))
 				local drop = W(x * 0.5, BALL_SIZE / 2, SANTA_Z + 5)
-				table.insert(segments, seg(chest, (chest + drop) / 2 + UP * 1.5, drop, 0.5))
+				table.insert(segments, seg(hit, (hit + drop) / 2 + UP * 1.5, drop, 0.5))
 			else
-				santaTarget = dive(x, y, side)
-				local hit = W(x, y, SANTA_Z)
+				local hit
+				santaTarget, hit, santaClip = dive(x, y, side)
 				table.insert(segments, arcTo(hit, flight))
 				local away = W(x + side * 6, BALL_SIZE / 2, SANTA_Z + 9)
 				table.insert(segments, seg(hit, (hit + away) / 2 + UP * 3.5, away, 0.6))
 			end
 		else
 			-- Santa goes the wrong way, or the right way but just too late
+			local _reach: Vector3
 			if guess == zone and outcome == "goal" then
-				santaTarget = dive(x - side * 2.8, math.max(y - 1.1, 1), side)
+				santaTarget, _reach, santaClip = dive(x - side * 2.8, math.max(y - 1.1, 1), side)
 			elseif guess == 0 then
-				santaTarget = F * CFrame.new(0, PELVIS + 0.8, SANTA_Z)
+				santaTarget, _reach, santaClip = dive(0, 4.5, 0)
 			else
-				santaTarget = dive(guess * g.halfW * 0.6, 3.2, guess)
+				santaTarget, _reach, santaClip = dive(guess * g.halfW * 0.6, 3.2, guess)
 			end
 			if outcome == "goal" then
 				local line = W(x, y, 0)
@@ -767,6 +860,9 @@ function Mode.start(ctx: any)
 			santa = santa,
 			santaHome = santaHome,
 			santaTarget = santaTarget,
+			santaAnim = if santaClip then KEEPER_ANIMS[santaClip] else nil,
+			santaPeak = if santaClip then KEEPER_CLIPS[santaClip].peak else nil,
+			santaCheer = if detailed and outcome == "save" then KEEPER_ANIMS.cheer else nil,
 			netBack = g.netBack,
 			confetti = confetti,
 			goalDir = g.d,
