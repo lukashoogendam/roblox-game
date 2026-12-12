@@ -21,6 +21,7 @@ local Signposts = require(script.Parent.Signposts)
 local Sleigh = require(script.Parent.Sleigh)
 local Kerstwinkel = require(script.Parent.Kerstwinkel)
 local Obby = require(script.Parent.Obby)
+local Dribbelparcours = require(script.Parent.Dribbelparcours)
 
 local S = Geo.S
 local C = Geo.COLORS
@@ -691,6 +692,8 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 		table.insert(blockers, bl)
 		table.insert(fixed, bl)
 	end
+	-- Dribbelparcours on pitch 3: four lanes, practice pads and the leaderboard
+	print(Dribbelparcours.Build(root, if built[3] then built[3].model else nil))
 	-- gift safe under the tree on the statue side, door facing the statue (and the arrivals)
 	local ddx, ddy = sx - tx, sy - ty
 	local dlen = math.max(math.sqrt(ddx * ddx + ddy * ddy), 0.01)
@@ -749,6 +752,7 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 	-- trees from the municipal register, woodland fill, hedges on the car-park islands
 	local vegSummary = Vegetation.Build(root, vegCtx, islands)
 	local perfSummary = optimise(root)
+	print(require(script.Parent.RaceTrack).Build(root)) -- race track on the real roads (own terrain + parts)
 
 	-- SVC Obby high above the club (its own Workspace folder, so the performance pass above leaves it alone);
 	-- built last so its launch pad can look for a spot clear of everything else
