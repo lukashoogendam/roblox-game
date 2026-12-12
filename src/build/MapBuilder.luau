@@ -2,12 +2,14 @@
 -- Builds the SVC '08 sports park into Workspace.ClubMap.
 --   data:     ClubData (OpenStreetMap: pitches, roads, water, forest, parking)
 --   options:  { bag = BagData (3D BAG buildings), personal = { boards, bannerText, logoImage },
---               mainPitchId = OSM way id, treeSpacing = metres }
+--               mainPitchId = OSM way id, treeSpacing = metres, site = SiteData override }
+-- Pitch surroundings (masts, fences, dugouts, goals) come from SiteData via Grounds.
 -- Run from Studio edit mode; rebuilding replaces Workspace.ClubMap and resets Terrain.
 
 local Geo = require(script.Parent.Geo)
 local Clubhouse = require(script.Parent.Clubhouse)
-local Props = require(script.Parent.Props)
+local Grounds = require(script.Parent.Grounds)
+local SiteData = require(script.Parent.SiteData)
 local Houses = require(script.Parent.Houses)
 
 local S = Geo.S
@@ -133,7 +135,7 @@ local function buildGoal(parent: Instance, frame: CFrame, endX: number, dir: num
 	goal:SetAttribute("Direction", dir)
 end
 
-local function buildPitch(parent: Instance, f: Feature, index: number): (Model, Geo.Box, CFrame)
+local function buildPitch(parent: Instance, f: Feature, index: number, railing: boolean): (Model, Geo.Box, CFrame)
 	local b = obb(f.pts)
 	local model = Geo.model(parent, "Pitch" .. index)
 	model:SetAttribute("OsmId", f.id)
@@ -189,7 +191,10 @@ local function buildPitch(parent: Instance, f: Feature, index: number): (Model, 
 	part(lines, "CentreSpot", Vector3.new(0.4 * S, lh, 0.4 * S), frame * CFrame.new(0, ly, 0), C.line).CanCollide =
 		false
 
-	-- perimeter railing with an opening in the middle of each long side
+	if not railing then
+		return model, b, frame
+	end
+	-- generic perimeter railing (pitches without a measured fence), opening in the middle of each long side
 	local rails = folder(model, "Railing")
 	local rl, rw = hl + m, hw + m
 	local function rail(x1: number, z1: number, x2: number, z2: number)
@@ -445,12 +450,14 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 	local mainBox: Geo.Box? = nil
 	local mainFrame: CFrame? = nil
 	local mainModel: Model? = nil
+	local site = opts.site or SiteData
+	local built: { Grounds.Pitch } = {}
 	for i, f in soccer do
-		local model, b, frame = buildPitch(pitches, f, i)
+		local railing = not Grounds.HasMeasuredFence(site, obb(f.pts))
+		local model, b, frame = buildPitch(pitches, f, i, railing)
 		table.insert(blockers, { cx = b.cx, cy = b.cy, L = b.L + 12, W = b.W + 12, a = b.a })
-		Props.Floodlights(model, frame, b.L, b.W, RAIL_MARGIN)
-		Props.BallNets(model, frame, b.L, RAIL_MARGIN)
 		local isMain = if opts.mainPitchId then f.id == opts.mainPitchId else i == 1
+		table.insert(built, { model = model, box = b, main = isMain })
 		if isMain then
 			model:SetAttribute("Main", true)
 			mainBox, mainFrame, mainModel = b, frame, model
@@ -465,12 +472,10 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 		table.insert(blockers, bl)
 	end
 
-	-- main-pitch furniture: boards (gap at the stand passage) and dugouts on the clubhouse side
+	-- measured pitch surroundings: masts, fences + gates, dugouts, goals, nets; boards on the main pitch railing
+	local surroundings = Grounds.Build(root, site, built, { boards = personal.boards or DEFAULT_BOARDS })
 	local _, chV = Geo.toBoxLocal(mainBox, chBox.cx, chBox.cy)
 	local clubSide = if chV > 0 then -1 else 1 -- local Z sign of the clubhouse side
-	local boardTexts = personal.boards or DEFAULT_BOARDS
-	Props.Boards(mainModel, mainFrame, mainBox.L, mainBox.W, RAIL_MARGIN, boardTexts, clubSide, 4)
-	Props.Dugouts(mainModel, mainFrame, mainBox.W, clubSide)
 	-- club logo painted in the centre circle of the main pitch
 	if personal.logoImage then
 		local logo = part(
@@ -613,12 +618,13 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 		end
 	end
 	return string.format(
-		"Built ClubMap: %d pitches, clubhouse, %d houses, %d trees, %d parts in %.1fs",
+		"Built ClubMap: %d pitches, clubhouse, %d houses, %d trees, %d parts in %.1fs; %s",
 		#soccer,
 		houseCount,
 		treeCount,
 		parts,
-		os.clock() - started
+		os.clock() - started,
+		surroundings
 	)
 end
 
