@@ -4,6 +4,14 @@
 
 local GiftSafe = require(script.GiftSafe)
 local Vehicles = require(script.Vehicles)
+local Economy = require(script.Economy)
+local Hosts = require(script.Hosts)
+local ModeManager = require(script.Modes)
+local ModeHub = require(script.ModeHub)
 
 Vehicles.Start()
 GiftSafe.Start()
+Economy.Start()
+Hosts.Start()
+ModeManager.Start()
+ModeHub.Start()

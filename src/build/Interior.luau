@@ -70,6 +70,10 @@ local STAIR_X0 = 4.9 -- staircase runs +x from the foyer up to the canteen
 local STAIR_F0, STAIR_F1 = -3.1, -1.35
 local STAIR_STEPS = 17
 local STAIR_TREAD = 0.28
+local BOARD_X0 = 17 -- board room (Bestuurskamer / Wedstrijdsecretariaat): hollow back room from here to the end wall
+local BOARD_DOOR_X = 21.5 -- its door (furnished and made openable by ModeHub.luau)
+local BOARD_DOOR_HALF = 0.55
+local BOARD_DOOR_TOP = 2.2
 
 -- palette
 local PLASTER = Color3.fromRGB(232, 229, 220)
@@ -233,7 +237,32 @@ function Interior.Build(m: Instance, ctx: Ctx)
 	box(shell, "BackRooms", -RH, FOYER_X0, 0, H1, recessF, CORR_BACK - 0.05, ctx.brick, Enum.Material.Brick)
 	box(shell, "BackRooms", STAIR_X0, RH, 0, H1, recessF, STAIR_F0, ctx.brick, Enum.Material.Brick)
 	box(shell, "BackRooms", RH, stairX1, 0, H1, -hw, STAIR_F0, ctx.brick, Enum.Material.Brick)
-	box(shell, "BackRooms", stairX1, hl - 0.15, 0, H1, -hw, CORR_BACK - 0.05, ctx.brick, Enum.Material.Brick)
+	box(shell, "BackRooms", stairX1, BOARD_X0, 0, H1, -hw, CORR_BACK - 0.05, ctx.brick, Enum.Material.Brick)
+	-- the board room is hollow: brick outer wall + a corridor wall with the door hole
+	local boardDoorA, boardDoorB = BOARD_DOOR_X - BOARD_DOOR_HALF, BOARD_DOOR_X + BOARD_DOOR_HALF
+	box(shell, "BackRooms", BOARD_X0, hl - 0.15, 0, H1, -hw, fBackIn, ctx.brick, Enum.Material.Brick)
+	wall(
+		shell,
+		"BoardRoomWall",
+		true,
+		BOARD_X0,
+		hl - 0.15,
+		CORR_BACK - 0.3,
+		CORR_BACK - 0.05,
+		0,
+		H1,
+		{ { a = boardDoorA, b = boardDoorB, top = BOARD_DOOR_TOP } },
+		ctx.brick,
+		Enum.Material.Brick
+	)
+	-- invisible marker of the room volume: ModeHub.luau furnishes it relative to this part
+	local boardRoom = box(shell, "BoardRoom", BOARD_X0, xIn, FLOOR, CEIL, fBackIn, CORR_BACK - 0.3, Color3.new(1, 1, 1))
+	boardRoom.Transparency = 1
+	noCollide(boardRoom)
+	boardRoom.CastShadow = false
+	boardRoom:SetAttribute("DoorOffset", (BOARD_DOOR_X - (BOARD_X0 + xIn) / 2) * S) -- studs along the part's X
+	boardRoom:SetAttribute("DoorHalf", BOARD_DOOR_HALF * S)
+	boardRoom:SetAttribute("DoorTop", (BOARD_DOOR_TOP - FLOOR) * S)
 	-- porch back wall with the (open) main entrance
 	wall(
 		shell,
@@ -307,7 +336,23 @@ function Interior.Build(m: Instance, ctx: Ctx)
 		Enum.Material.SmoothPlastic
 	)
 	-- plaster on the solid back rooms, open to the foyer and the stair
-	local backSegs = { { -xIn, FOYER_X0 }, { stairX1, xIn } }
+	local backSegs = {
+		{ -xIn, FOYER_X0 },
+		{ stairX1, BOARD_DOOR_X - BOARD_DOOR_HALF },
+		{ BOARD_DOOR_X + BOARD_DOOR_HALF, xIn },
+	}
+	box(
+		corr,
+		"CorridorWall",
+		BOARD_DOOR_X - BOARD_DOOR_HALF,
+		BOARD_DOOR_X + BOARD_DOOR_HALF,
+		BOARD_DOOR_TOP,
+		CEIL,
+		CORR_BACK - 0.05,
+		CORR_BACK,
+		PLASTER,
+		Enum.Material.SmoothPlastic
+	)
 	for _, sgm in backSegs do
 		box(
 			corr,
@@ -363,13 +408,17 @@ function Interior.Build(m: Instance, ctx: Ctx)
 	end
 	for _, d in
 		{
-			{ x = -18, text = "Materiaalhok" },
-			{ x = -6, text = "Toiletten" },
-			{ x = 16, text = "Wasruimte" },
-			{ x = 21.5, text = "Bestuurskamer" },
+			{ x = -18, text = "Materiaalhok", open = false },
+			{ x = -6, text = "Toiletten", open = false },
+			{ x = 16, text = "Wasruimte", open = false },
+			{ x = BOARD_DOOR_X, text = "Bestuurskamer", open = true },
 		}
 	do
 		local x = d.x
+		if d.open then -- the board room door is built (openable) by ModeHub.luau
+			sign(corr, x, 2.42, CORR_BACK + 0.04, Enum.NormalId.Back, d.text, 1.3)
+			continue
+		end
 		box(
 			corr,
 			"ClosedDoor",

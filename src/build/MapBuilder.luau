@@ -14,6 +14,7 @@ local Houses = require(script.Parent.Houses)
 local Site = require(script.Parent.Site)
 local Vegetation = require(script.Parent.Vegetation)
 local Statue = require(script.Parent.Statue)
+local ModeHub = require(script.Parent.ModeHub)
 local GiftSafe = require(script.Parent.GiftSafe)
 
 local S = Geo.S
@@ -643,6 +644,17 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 	local statueBox = { cx = sx, cy = sy, L = 6, W = 6, a = 0 }
 	table.insert(blockers, statueBox)
 	table.insert(fixed, statueBox)
+	-- game-mode hub: Wedstrijdsecretariaat in the board room + scoreboard by the main pitch
+	for _, bl in
+		ModeHub.Build(root, buildings:FindFirstChild("Clubhouse") :: Instance, {
+			pitchFrame = mainFrame,
+			pitchBox = mainBox,
+			clubSide = clubSide,
+		})
+	do
+		table.insert(blockers, bl)
+		table.insert(fixed, bl)
+	end
 	-- gift safe under the tree on the statue side, door facing the statue (and the arrivals)
 	local ddx, ddy = sx - tx, sy - ty
 	local dlen = math.max(math.sqrt(ddx * ddx + ddy * ddy), 0.01)
