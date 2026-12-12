@@ -235,7 +235,31 @@ local function buildSideRoads(surface: Instance, cycle: Instance, viaducts: Inst
 				solid(p)
 				count += 1
 			end
-			-- the other carriageway of the N44 / A44 gets its edge lines too
+			-- the other carriageway of the N44 / A44 gets its edge lines and lane dashes too
+			if (r.k == "p" or r.k == "m") and r.w >= 7 and not hs then
+				local laneW = (if r.k == "m" then 3.6 else 3.5) * S
+				local lanes = if r.k == "m"
+					then math.floor((r.w - 4.5) / 3.6 + 0.3)
+					else math.floor((r.w - 1) / 3.5 + 0.3)
+				local period = 12 * S
+				for j = 1, lanes - 1 do
+					local x = -w / 2 + 0.5 * S + j * laneW
+					local z = 0
+					while z + 3 * S < len do
+						local d = part(
+							markings,
+							"Dash",
+							Vector3.new(0.4, 0.06, 3 * S),
+							frame * CFrame.new(x, LINE_Y - 0.03, -(z + 1.5 * S)),
+							WHITE,
+							Enum.Material.SmoothPlastic
+						)
+						deco(d)
+						count += 1
+						z += period
+					end
+				end
+			end
 			if (r.k == "p" or r.k == "m") and r.w >= 7 then
 				for _, side in { -1, 1 } do
 					for _, p in
@@ -978,6 +1002,7 @@ local function buildCheckpoints(model: Model, pts: { RoutePt }): (number, number
 	end
 	-- grid: 2 wide, staggered, behind the start line, facing the driving direction
 	local grid = folder(model, "Grid")
+	local marks = model:FindFirstChild("Markings") or folder(model, "Markings")
 	for k = 1, 8 do
 		local row = (k - 1) // 2
 		local col = (k - 1) % 2 -- 0 = left, 1 = right
@@ -998,7 +1023,7 @@ local function buildCheckpoints(model: Model, pts: { RoutePt }): (number, number
 		slot.Parent = grid
 		-- painted grid box on the road
 		local box = part(
-			model,
+			marks,
 			"GridMark",
 			Vector3.new(6.5, 0.06, 0.4),
 			CFrame.lookAt(at, at + fwd) * CFrame.new(0, LINE_Y - 0.03, -5.5),
@@ -1073,7 +1098,7 @@ end
 local function buildTrees(parent: Instance): number
 	local count = 0
 	for _, t in Data.trees do
-		local x, y, conifer = t[1], t[2], t[3] == 1
+		local x, y, conifer, close = t[1], t[2], t[3] == 1, t[4] == 1
 		local prefix = if conifer then "TreeConifer" else "TreeBare"
 		local variant = PropModels.pick(prefix, hash(x, y, 60), "Lite")
 		local h = (if conifer then 9 else 10) + 6 * hash(x, y, 43)
@@ -1081,7 +1106,7 @@ local function buildTrees(parent: Instance): number
 		if variant then
 			local m = PropModels.place(parent, variant, at, {
 				height = h * S,
-				collider = "trunk",
+				collider = if close then "trunk" else nil, -- only trees a car can reach get a trunk collider
 				sink = 0.4,
 				shadow = false,
 				fidelity = Enum.RenderFidelity.Performance,

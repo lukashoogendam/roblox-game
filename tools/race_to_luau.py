@@ -980,7 +980,7 @@ def main():
     for poly, con, scrub in forests:
         xs = [q[0] for q in poly]
         ys = [q[1] for q in poly]
-        step = 11.0
+        step = 9.0
         x = math.floor(min(xs) / step) * step
         while x <= max(xs):
             y = math.floor(min(ys) / step) * step
@@ -1004,8 +1004,8 @@ def main():
                if tgrid.get((key[0] + a, key[1] + b)) and dist(tgrid[(key[0] + a, key[1] + b)], p) < 6.5):
             continue
         tgrid[key] = p
-        trees.append((p, con))
-        if len(trees) >= 1300:
+        trees.append((p, con, d < 25))
+        if len(trees) >= 2400:
             break
 
     # signs: exits with destinations (OSM link ways leaving the route) + motorway junctions
@@ -1079,8 +1079,8 @@ def main():
     L.append("\t},")
     L.append("\ttrees = {")
     row = []
-    for p, con in trees:
-        row.append(f"{{{num(p[0])}, {num(p[1])}, {1 if con else 0}}}")
+    for p, con, close in trees:
+        row.append(f"{{{num(p[0])}, {num(p[1])}, {1 if con else 0}, {1 if close else 0}}}")
         if len(row) == 8:
             L.append("\t\t" + ", ".join(row) + ",")
             row = []
