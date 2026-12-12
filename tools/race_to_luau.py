@@ -46,6 +46,7 @@ VIA = [
     ("A44", (52.1500, 4.4330)),  # A44 motorway, ~1.5 km past the N44 -> A44 transition
 ]
 START_XY = (-134.0, 84.0)  # metres: car-park entrance on Van Brienenlaan
+START_TRIM = 38.0  # metres of Van Brienenlaan left to the club's own paving (market stall on the verge there)
 FINISH_AFTER_A44 = 1800  # metres of motorway after the N44 -> A44 transition
 
 
@@ -133,7 +134,11 @@ def fetch_bag_tile(minx, miny, maxx, maxy):
         else:
             raise SystemExit("3D BAG: giving up")
         meta = meta or d.get("metadata")
-        feats.extend(d.get("features", []))
+        # every page has its own vertex transform: keep it with each feature
+        page_tr = (d.get("metadata") or {}).get("transform")
+        for f in d.get("features", []):
+            f["metadata"] = {"transform": page_tr}
+            feats.append(f)
         url = None
         for link in d.get("links", []):
             if link.get("rel") == "next":
@@ -450,9 +455,17 @@ def build_route(nodes, ways, path):
         ln = lanes_of(t, k_)
         if not ow and k_ == "r":
             ln = 2
+        w_ = width_of(t, k_, ln, ow)
+        if k_ == "r" and math.hypot(*p) < CLUB_R + 40:
+            # by the club: the real street width (BGT 4.5-6 m), clear of the avenue trees and the market stall
+            w_ = 4.6  # Waalsdorperlaan: brick street with lamps right on its edges
+            if t.get("name") == "Van Brienenlaan":
+                # the OSM line runs 1.35 m north of the paved street (BGT wegdeel) here
+                p = (p[0], p[1] - 1.35)
+                w_ = 5.0
         raw.append(p)
         bridge = t.get("bridge") not in (None, "no") and int(t.get("layer", "1") or 1) > 0
-        attrs.append((k_, ln, round(width_of(t, k_, ln, ow), 1), 1 if t.get("lit") == "yes" or k_ != "r" else 0,
+        attrs.append((k_, ln, round(w_, 1), 1 if t.get("lit") == "yes" or k_ != "r" else 0,
                       1 if ow else 0, t.get("ref", ""), t.get("name", "")))
         bridge_flags.append(bridge)
     # keep the vertices where the road type or a bridge starts/ends
@@ -463,6 +476,12 @@ def build_route(nodes, ways, path):
     br = [bridge_flags[i] for i in idx]
     # bridge spans along s (before corner smoothing; s shifts only slightly at corners far from bridges)
     pts2, at2 = smooth_corners(pts, at)
+    # start the track just past the club's market stall (it stands on the street edge); cars from the car park
+    # reach it over the club's own paving of Van Brienenlaan
+    head, _ = point_fwd(pts2, 0, START_TRIM)
+    _, j = point_fwd(pts2, 0, START_TRIM)
+    pts2 = [head] + pts2[j + 1:]
+    at2 = [at2[j]] + at2[j + 1:]
     # cumulative distance
     s = [0.0]
     for i in range(1, len(pts2)):
@@ -958,6 +977,51 @@ def main():
         _, sv, _ = route_dist(grid, dense[(on[0] + on[-1]) // 2])
         overpasses.append({"s": sv, "name": r["name"] or r["ref"]})
         print(f"overpass {r['name'] or r['ref'] or r['id']}: deck {hi - lo:.0f} m at s {sv:.0f}")
+
+    # approach ramps: OSM splits the bridge itself into its own way, so the roads joining its ends climb to the
+    # deck over RAMP metres (gentle smoothstep), then run on at ground level
+    RAMP = 80.0
+
+    def ramp_h(d):
+        if d >= RAMP:
+            return 0.0
+        u = 1 - d / RAMP
+        return 6.5 * u * u * (3 - 2 * u)
+
+    # walk outwards from the deck ends along connected ways (OSM splits roads at every junction node)
+    frontier = [(q, 0.0) for r in side if r.get("h") for q in (r["pts"][0], r["pts"][-1])]
+    done = set()
+    while frontier:
+        nxt = []
+        for r in side:
+            if r.get("h") and not r.get("ramp") or r["k"] == "c" or id(r) in done:
+                continue
+            rp = r["pts"]
+            d_a = min((d0 for q, d0 in frontier if dist(rp[0], q) < 1.5), default=None)
+            d_b = min((d0 for q, d0 in frontier if dist(rp[-1], q) < 1.5), default=None)
+            if d_a is None and d_b is None:
+                continue
+            done.add(id(r))
+            dense = resample(rp, 6.0) + [rp[-1]]
+            ds = [0.0]
+            for i in range(1, len(dense)):
+                ds.append(ds[-1] + dist(dense[i - 1], dense[i]))
+            total = ds[-1]
+            hs = []
+            for v in ds:
+                h = 0.0
+                if d_a is not None:
+                    h = max(h, ramp_h(d_a + v))
+                if d_b is not None:
+                    h = max(h, ramp_h(d_b + total - v))
+                hs.append(h)
+            r["pts"], r["h"], r["ramp"] = dense, hs, True
+            if d_a is not None and d_a + total < RAMP:
+                nxt.append((dense[-1], d_a + total))
+            if d_b is not None and d_b + total < RAMP:
+                nxt.append((dense[0], d_b + total))
+        frontier = nxt
+    print(f"ramps: {len(done)} approach ways")
 
     blockers = Blockers()
     for i in range(len(pts) - 1):

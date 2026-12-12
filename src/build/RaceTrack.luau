@@ -25,7 +25,7 @@ local SIDE_TOP = 0.46 -- other roads sit a hair lower so the route wins where th
 local THICK = 1.2
 local LINE_Y = 0.05 -- markings float this far over the surface
 local MAX_PART = 1800 -- studs: longest single part
-local START_S = 90 -- metres from the car-park entrance to the start line
+local START_S = 52 -- metres from the track's first point (just past the market stall) to the start line
 local CP_SPACING = 250 -- studs between checkpoints on straights
 local CP_TURN = math.rad(22) -- extra checkpoint when the road has turned this much since the last one
 local CORRIDOR = 200 -- metres of snowy ground either side of the route
@@ -1251,6 +1251,57 @@ local function buildTerrain(pts: { RoutePt }): string
 	return string.format("%d snow tiles, %d water runs", nTiles, runs)
 end
 
+-- warn about club-map houses whose walls stand on the race road (a misplaced footprint would block the track)
+local function checkClubBuildings(root: Instance, surface: Instance): number
+	local buildings = root:FindFirstChild("Buildings")
+	if not buildings then
+		return 0
+	end
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { buildings }
+	local found: { [Instance]: boolean } = {}
+	for _, road in surface:GetChildren() do
+		if not road:IsA("BasePart") or road.Position.Magnitude > CLUB_HALF * S * 1.5 then
+			continue
+		end
+		-- a slab just above the road, a little narrower than it: only walls standing on the asphalt count
+		local probe = CFrame.new(road.Position + Vector3.new(0, 3, 0)) * road.CFrame.Rotation
+		local size = Vector3.new(math.max(road.Size.X - 3, 1), 2, road.Size.Z)
+		for _, hit in workspace:GetPartBoundsInBox(probe, size, params) do
+			local m = hit:FindFirstAncestorWhichIsA("Model")
+			if m and m.Parent == buildings and hit.Name == "Walls" and not found[m] then
+				found[m] = true
+				warn("RaceTrack: " .. m.Name .. " stands on the race road")
+			end
+		end
+	end
+	local n = 0
+	for _ in found do
+		n += 1
+	end
+	-- the survey's single "poller" (removable post) in the middle of Waalsdorperlaan is down for the race
+	local furniture = root:FindFirstChild("Site") and root.Site:FindFirstChild("Furniture")
+	if furniture then
+		local fparams = OverlapParams.new()
+		fparams.FilterType = Enum.RaycastFilterType.Include
+		fparams.FilterDescendantsInstances = { furniture }
+		for _, road in surface:GetChildren() do
+			if not road:IsA("BasePart") or road.Position.Magnitude > CLUB_HALF * S * 1.5 then
+				continue
+			end
+			local probe = CFrame.new(road.Position + Vector3.new(0, 2, 0)) * road.CFrame.Rotation
+			for _, hit in workspace:GetPartBoundsInBox(probe, Vector3.new(road.Size.X * 0.6, 2, road.Size.Z), fparams) do
+				local m = hit:FindFirstAncestorWhichIsA("Model")
+				if m and m.Name == "Bollard" and m.Parent == furniture then
+					m:Destroy()
+				end
+			end
+		end
+	end
+	return n
+end
+
 -- ── entry point ───────────────────────────────────────────────────────────
 
 function RaceTrack.Build(root: Instance): string
@@ -1288,6 +1339,7 @@ function RaceTrack.Build(root: Instance): string
 	model:SetAttribute("LengthStuds", math.floor(finishS - startS))
 	model:SetAttribute("TrackName", Data.name)
 	model.Parent = root
+	local blocked = checkClubBuildings(root, surface)
 
 	local parts = 0
 	for _, d in model:GetDescendants() do
@@ -1296,7 +1348,7 @@ function RaceTrack.Build(root: Instance): string
 		end
 	end
 	return string.format(
-		"RaceTrack '%s': %.0f m (%.0f studs, start->finish), %d checkpoints, %d parts (%d surface, %d road/deco, %d buildings, %d trees), %s, %.1fs",
+		"RaceTrack '%s': %.0f m (%.0f studs, start->finish), %d checkpoints, %d parts (%d surface, %d road/deco, %d buildings, %d trees), %s, %d club houses on the road, %.1fs",
 		Data.name,
 		(finishS - startS) / S,
 		finishS - startS,
@@ -1307,6 +1359,7 @@ function RaceTrack.Build(root: Instance): string
 		nb,
 		nt,
 		terrainSummary,
+		blocked,
 		os.clock() - started
 	)
 end
