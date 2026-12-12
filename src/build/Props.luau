@@ -5,6 +5,7 @@
 -- points at the pitch.
 
 local Geo = require(script.Parent.Geo)
+local PropModels = require(script.Parent.PropModels)
 
 local S = Geo.S
 local C = Geo.COLORS
@@ -86,6 +87,8 @@ function Props.Floodlight(parent: Instance, x: number, y: number, height: number
 			Enum.Material.Neon
 		).CanCollide =
 			false
+	elseif PropModels.place(m, "FloodHead", head, { width = 2.8 * S, centre = true, name = "FloodHead" }) then
+		return -- stored twin-flood mesh (lamps facing local -Z)
 	else
 		part(m, "Crossbar", Vector3.new(2.6 * S, 0.15 * S, 0.15 * S), head, Props.GALVANISED, Enum.Material.Metal)
 		for _, sx in { -0.7, 0.7 } do

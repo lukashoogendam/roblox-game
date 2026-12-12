@@ -10,6 +10,7 @@
 
 local Geo = require(script.Parent.Geo)
 local Interior = require(script.Parent.Interior)
+local PropModels = require(script.Parent.PropModels)
 
 local S = Geo.S
 local C = Geo.COLORS
@@ -1163,9 +1164,11 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 			box(back, "StapleTop", x - 0.025, x + 0.025, 0.75, 0.8, fa - 0.025, fb + 0.025, galv, Enum.Material.Metal)
 		end
 	end
-	-- wooden bench beside the entrance path
+	-- wooden bench beside the entrance path (stored mesh, back towards +f; else blocky)
 	local bx, bf = PATH_HALF + 1.4, fHedge + 0.7
-	box(
+	local benchMesh = PropModels.place(back, "Bench", at(bx, 0, bf), { height = 0.85 * S, collide = true })
+	local benchParts = {}
+	benchParts[#benchParts + 1] = box(
 		back,
 		"BenchSeat",
 		bx - 0.9,
@@ -1177,7 +1180,7 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 		Color3.fromRGB(110, 70, 45),
 		Enum.Material.WoodPlanks
 	)
-	box(
+	benchParts[#benchParts + 1] = box(
 		back,
 		"BenchBack",
 		bx - 0.9,
@@ -1190,7 +1193,23 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 		Enum.Material.WoodPlanks
 	)
 	for _, dx in { -0.75, 0.75 } do
-		box(back, "BenchLeg", bx + dx - 0.04, bx + dx + 0.04, 0, 0.85, bf - 0.2, bf + 0.27, FASCIA, Enum.Material.Metal)
+		benchParts[#benchParts + 1] = box(
+			back,
+			"BenchLeg",
+			bx + dx - 0.04,
+			bx + dx + 0.04,
+			0,
+			0.85,
+			bf - 0.2,
+			bf + 0.27,
+			FASCIA,
+			Enum.Material.Metal
+		)
+	end
+	if benchMesh then
+		for _, p in benchParts do
+			p:Destroy()
+		end
 	end
 
 	-- ── surroundings measured on the aerial photo ──
@@ -1305,6 +1324,25 @@ function Clubhouse.Build(parent: Instance, footprint: { Geo.Pt }, pitch: Geo.Box
 			Enum.Material.Metal
 		)
 		chain.CanCollide = false
+	end
+	-- real play equipment meshes over the blocky tower and swing, which stay as invisible colliders (the slide
+	-- keeps its Fun attribute and the steps stay climbable)
+	local tower = PropModels.place(pg, "PlayTower", pgCF * CFrame.new(-2 * S, 0.45, 1.5 * S), { height = 4.4 * S })
+	local swing = PropModels.place(
+		pg,
+		"Swing",
+		pgCF * CFrame.new(3 * S, 0.45, 0) * CFrame.Angles(0, math.pi / 2, 0),
+		{ height = 2.6 * S }
+	)
+	for _, p in pg:GetChildren() do
+		if not p:IsA("BasePart") or p.Name == "Rubber" then
+			continue
+		end
+		local isSwing = string.sub(p.Name, 1, 5) == "Swing"
+		if (isSwing and swing) or (not isSwing and tower) then
+			p.Transparency = 1
+			p.CastShadow = false
+		end
 	end
 	-- paved circle
 	local ringCF = worldAt(PAVED_CIRCLE[1], PAVED_CIRCLE[2], 0)

@@ -9,6 +9,7 @@
 
 local Geo = require(script.Parent.Geo)
 local Props = require(script.Parent.Props)
+local PropModels = require(script.Parent.PropModels)
 
 local S = Geo.S
 local C = Geo.COLORS
@@ -235,6 +236,27 @@ local function carparkLamp(parent: Instance, x: number, y: number, h: number, li
 end
 
 local function streetLight(parent: Instance, x: number, y: number, h: number, dx: number, dy: number, lit: boolean)
+	-- stored LED street light mesh (arm along local -Z), else the blocky version below
+	local mesh = PropModels.place(parent, "StreetLight", Props.facing(x, y, 0, dx, dy), {
+		height = (h + 0.15) * S,
+		collider = "trunk",
+		name = "StreetLight",
+	})
+	if mesh then
+		if lit then
+			local bb, size = mesh:GetBoundingBox()
+			local head = Instance.new("Attachment")
+			head.Name = "Lamp"
+			head.WorldPosition = bb.Position + bb.LookVector * (size.Z / 2 - 0.6 * S) + bb.UpVector * (size.Y / 2 - 0.4)
+			local light = Instance.new("PointLight")
+			light.Color = WARM
+			light.Range = 30
+			light.Brightness = 0.6
+			light.Parent = head
+			head.Parent = mesh:FindFirstChildWhichIsA("BasePart")
+		end
+		return
+	end
 	local m = Geo.model(parent, "StreetLight")
 	cylinderUp(m, "Pole", x, y, 0, h, 0.11, LAMP_GREY, Enum.Material.Metal)
 	local cf = Props.facing(x, y, h * S, dx, dy)
@@ -290,6 +312,45 @@ local function box(
 	return part(parent, name, Vector3.new(w * S, h * S, d * S), cf * CFrame.new(0, h * S / 2, 0), color, mat)
 end
 
+-- Visual skin for a vehicle: the stored mesh variant (prefix `prefix`) whose Color attribute is closest to `color`,
+-- placed in the vehicle model as a massless, non-colliding body. The blocky parts named in `hide` stay as the
+-- invisible chassis/colliders, so the seat, tags, PrimaryPart and physics (server Vehicles) are unchanged: the
+-- server welds every part of the model to the PrimaryPart, the skin included.
+local function vehicleSkin(m: Model, prefix: string, cf: CFrame, color: Color3, fit: Vector3, hide: { string })
+	local best, bestD = nil, math.huge
+	for _, name in PropModels.variants(prefix) do
+		local src = PropModels.source(name)
+		local c = src and src:GetAttribute("Color")
+		local d = if typeof(c) == "Color3" then (c.R - color.R) ^ 2 + (c.G - color.G) ^ 2 + (c.B - color.B) ^ 2 else 10
+		if d < bestD then
+			best, bestD = name, d
+		end
+	end
+	if not best then
+		return
+	end
+	local skin = PropModels.place(m, best, cf, { fit = fit * S, name = "Skin" })
+	if not skin then
+		return
+	end
+	for _, d in skin:GetDescendants() do
+		if d:IsA("BasePart") then
+			d.Massless = true
+			d.CustomPhysicalProperties = PhysicalProperties.new(0.01, 0, 0)
+		end
+	end
+	local hidden = {}
+	for _, n in hide do
+		hidden[n] = true
+	end
+	for _, d in m:GetChildren() do
+		if d:IsA("BasePart") and hidden[d.Name] then
+			d.Transparency = 1
+			d.CastShadow = false
+		end
+	end
+end
+
 -- Parked car (front = local -Z). Tagged "DrivableCar": the server's Vehicles script welds it into one body at
 -- runtime and the driver steers it through the VehicleSeat. The Body is the PrimaryPart and stays level with `cf`.
 local function car(parent: Instance, cf: CFrame, color: Color3)
@@ -334,6 +395,14 @@ local function car(parent: Instance, cf: CFrame, color: Color3)
 	seat.Transparency = 1
 	seat.HeadsUpDisplay = false
 	seat.Parent = m
+	vehicleSkin(
+		m,
+		"Car",
+		cf,
+		color,
+		Vector3.new(W + 0.05, 1.5, L),
+		{ "Body", "Cabin", "Roof", "RoofSnow", "Wheel", "TailLight" }
+	)
 	m:SetAttribute("Color", color)
 	m:AddTag("DrivableCar")
 end
@@ -412,6 +481,18 @@ local function bicycle(parent: Instance, cf: CFrame, color: Color3)
 	seat.TopSurface = Enum.SurfaceType.Smooth
 	seat.BottomSurface = Enum.SurfaceType.Smooth
 	seat.Parent = m
+	vehicleSkin(m, "Bike", cf, color, Vector3.new(0.6, 1.1, 1.75), {
+		"Wheel",
+		"TopTube",
+		"SeatTube",
+		"DownTube",
+		"ChainStay",
+		"SeatStay",
+		"Fork",
+		"Carrier",
+		"Handlebar",
+		"Saddle",
+	})
 	m:SetAttribute("Color", color)
 	m:AddTag("Bicycle")
 end
@@ -754,10 +835,19 @@ function Site.Build(root: Instance, site: { Feature }, opts: { pitchBoxes: { Geo
 	-- ── waste containers (blue lids) by the entrance path ──
 	for _, p in BINS do
 		local cf = flat(p[1], p[2], 0.3, math.rad(35))
-		local bm = Geo.model(furn, "WasteContainer")
-		box(bm, "Body", cf * CFrame.new(0, 0.15 * S, 0), 1.4, 1.1, 1.1, BIN_BODY)
-		box(bm, "Lid", cf * CFrame.new(0, 1.25 * S, 0), 1.45, 1.15, 0.08, BIN_LID)
-		box(bm, "Snow", cf * CFrame.new(0, 1.33 * S, 0), 1.3, 1.0, 0.08, C.snow, Enum.Material.Snow)
+		PropModels.build(
+			furn,
+			"WheelieBin",
+			cf,
+			{ height = 1.25 * S, collide = true, name = "WasteContainer" },
+			function()
+				local bm = Geo.model(furn, "WasteContainer")
+				box(bm, "Body", cf * CFrame.new(0, 0.15 * S, 0), 1.4, 1.1, 1.1, BIN_BODY)
+				box(bm, "Lid", cf * CFrame.new(0, 1.25 * S, 0), 1.45, 1.15, 0.08, BIN_LID)
+				box(bm, "Snow", cf * CFrame.new(0, 1.33 * S, 0), 1.3, 1.0, 0.08, C.snow, Enum.Material.Snow)
+				return bm
+			end
+		)
 		count("bins")
 	end
 	do

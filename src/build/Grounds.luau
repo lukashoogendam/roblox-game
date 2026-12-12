@@ -5,6 +5,7 @@
 
 local Geo = require(script.Parent.Geo)
 local Props = require(script.Parent.Props)
+local PropModels = require(script.Parent.PropModels)
 
 local S = Geo.S
 local C = Geo.COLORS
@@ -286,6 +287,24 @@ function Grounds.Build(parent: Instance, site: { Feature }, pitches: { Pitch }, 
 		local tx, ty = b.cx + u * math.cos(b.a), b.cy + u * math.sin(b.a)
 		Props.Floodlight(lights, x, y, f.h or 17, tx - x, ty - y, if f.pitch == TRAINING then "led" else "double")
 		count("masts")
+	end
+
+	-- ── corner flags: only with a stored mesh (the blocky map never had them) ──
+	if PropModels.has("CornerFlag") then
+		local flags = folder(root, "CornerFlags")
+		for _, p in pitches do
+			local b = p.box
+			local c, s = math.cos(b.a), math.sin(b.a)
+			for _, su in { -1, 1 } do
+				for _, sv in { -1, 1 } do
+					local u, v = su * b.L / 2, sv * b.W / 2
+					local x, y = b.cx + u * c - v * s, b.cy + u * s + v * c
+					local at = Props.facing(x, y, groundAt(pitches, x, y), b.cx - x, b.cy - y)
+					PropModels.place(flags, "CornerFlag", at, { height = 1.5 * S, shadow = false })
+					count("cornerFlags")
+				end
+			end
+		end
 	end
 
 	-- ── dugouts + technical areas ──

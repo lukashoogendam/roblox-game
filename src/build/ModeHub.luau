@@ -12,6 +12,7 @@
 local CollectionService = game:GetService("CollectionService")
 
 local Geo = require(script.Parent.Geo)
+local PropModels = require(script.Parent.PropModels)
 
 local S = Geo.S
 local part = Geo.part
@@ -495,8 +496,14 @@ local function buildOffice(parent: Instance, marker: BasePart)
 		)
 	)
 	Geo.label(nameplate, Enum.NormalId.Back, "WEDSTRIJD-\nSECRETARIAAT", WHITE, Enum.Font.GothamBlack, 60)
-	-- Christmas wreath on the door
-	for k = 0, 11 do
+	-- Christmas wreath on the door: the stored mesh, else a ring of balls
+	local wreath = PropModels.place(
+		door,
+		"Wreath",
+		leaf.CFrame * CFrame.new(0, -0.18 * S, 0.06 * S),
+		{ height = 0.46 * S, shadow = false }
+	)
+	for k = 0, if wreath then -1 else 11 do
 		local a = k / 12 * math.pi * 2
 		local w = quiet(
 			part(

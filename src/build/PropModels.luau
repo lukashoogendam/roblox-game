@@ -25,10 +25,12 @@ export type Options = {
 	shadow: boolean?, -- cast shadows (default true)
 	fidelity: Enum.RenderFidelity?, -- lower detail for far/many items
 	sink: number?, -- studs pushed into the ground (roots, uneven bases)
+	centre: boolean?, -- put the bounding-box centre on `at` instead of the foot (lamp heads, wall decor)
+	fit: Vector3?, -- stretch a single-mesh prop to exactly this box (studs; X across, Y up, Z along local Z)
 	name: string?, -- instance name of the clone (default: the prop name)
 }
 
-type Info = { src: Model, h: number, w: number, bottom: number }
+type Info = { src: Model, h: number, w: number, bottom: number, size: Vector3 }
 
 local cache: { [string]: Info | false } = {}
 local variantCache: { [string]: { string } } = {}
@@ -55,6 +57,7 @@ local function info(name: string): Info?
 		src = src,
 		h = size.Y,
 		w = math.max(size.X, size.Z),
+		size = size,
 		bottom = rel.Y - size.Y / 2,
 	}
 	cache[name] = i
@@ -69,6 +72,12 @@ end
 
 function PropModels.has(name: string): boolean
 	return info(name) ~= nil
+end
+
+-- the stored model itself (read-only: for its attributes, e.g. a variant's Color)
+function PropModels.source(name: string): Model?
+	local i = info(name)
+	return i and i.src
 end
 
 -- names of the stored variants `<prefix>1`, `<prefix>2`, ... in order
@@ -120,7 +129,37 @@ function PropModels.place(parent: Instance, name: string, at: CFrame, opts: Opti
 			d:Destroy()
 		end
 	end
-	if math.abs(k - 1) > 1e-3 then
+	local mesh = m:FindFirstChildWhichIsA("BasePart")
+	local single = mesh and #m:GetChildren() == 1
+	local rel = mesh and m:GetPivot():ToObjectSpace(mesh.CFrame)
+	local fitY = 1
+	local f = o.fit and Vector3.new(o.fit.X / i.size.X, o.fit.Y / i.size.Y, o.fit.Z / i.size.Z)
+	-- the stretch factor along the model axis a part axis lines up with (nil when not axis-aligned)
+	local function along(v: Vector3): number?
+		if not f then
+			return nil
+		end
+		local ax, ay, az = math.abs(v.X), math.abs(v.Y), math.abs(v.Z)
+		if ax > 0.999 then
+			return f.X
+		elseif ay > 0.999 then
+			return f.Y
+		elseif az > 0.999 then
+			return f.Z
+		end
+		return nil
+	end
+	local fx, fy, fz
+	if rel then
+		fx, fy, fz = along(rel.XVector), along(rel.YVector), along(rel.ZVector)
+	end
+	if f and mesh and single and rel and fx and fy and fz then
+		-- non-uniform: AI meshes often come out stubby (cars, bikes)
+		mesh.Size *= Vector3.new(fx, fy, fz)
+		mesh.CFrame = m:GetPivot() * CFrame.new(rel.Position * f) * rel.Rotation
+		fitY = f.Y
+		k = 1
+	elseif math.abs(k - 1) > 1e-3 then
 		m:ScaleTo(m:GetScale() * k)
 	end
 	local collide = o.collide == true
@@ -139,7 +178,9 @@ function PropModels.place(parent: Instance, name: string, at: CFrame, opts: Opti
 			end
 		end
 	end
-	m:PivotTo(at * CFrame.new(0, -i.bottom * k - (o.sink or 0), 0))
+	k *= fitY
+	local lift = if o.centre then -(i.bottom + i.h / 2) * k else -i.bottom * k - (o.sink or 0)
+	m:PivotTo(at * CFrame.new(0, lift, 0))
 	if o.collider == "trunk" then
 		local r = (i.src:GetAttribute("TrunkRadius") :: number? or i.h * 0.03) * k
 		local h = i.h * k * 0.3

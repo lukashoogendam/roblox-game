@@ -7,6 +7,7 @@
 -- Run from Studio edit mode; rebuilding replaces Workspace.ClubMap and resets Terrain.
 
 local Geo = require(script.Parent.Geo)
+local PropModels = require(script.Parent.PropModels)
 local Clubhouse = require(script.Parent.Clubhouse)
 local Grounds = require(script.Parent.Grounds)
 local SiteData = require(script.Parent.SiteData)
@@ -36,6 +37,9 @@ local CHRISTMAS_NEAR = { -111, 83 } -- metres: grass clearing at the car-park en
 local STATUE_NEAR = { -116.5, 77 } -- metres: champion statue, between the welcome sign and the tree
 local STATUE_FACE = { -10, 7.5 } -- towards the arrivals, like the welcome sign
 local SAFE_FROM_TREE = 4.3 -- metres from the tree's centre towards the statue: at the edge of the lowest branches
+-- snowmen (stored mesh only): search starts (metres) by the tree, the playground, the obby launch pad, the
+-- mini court and the bike parking
+local SNOWMEN: { Geo.Pt } = { { -104, 90 }, { -84, 40 }, { -66, 76 }, { -92, 22 }, { -54, 92 } }
 local LAUNCH_NEAR = { -70, 81.5 } -- metres: SVC Obby launch pad, open snow between the clubhouse front and the car park
 local SHOP_DIR = { 0, 1 } -- Kerstwinkel + delivery ring: north of the tree (open grass), away from the safe and statue
 
@@ -328,8 +332,29 @@ end
 -- ── christmas tree ──────────────────────────────────────────────────────
 
 local function buildChristmasTree(parent: Instance, x: number, y: number)
-	local m = Geo.model(parent, "ChristmasTree")
 	local base = CFrame.new(toWorld(x, y, GROUND_Y))
+	-- the stored decorated tree mesh (with its own star), plus a glow at the top; else the blocky tree below
+	local mesh = PropModels.place(parent, "ChristmasTree", base, { height = 12.5 * S, collider = "trunk" })
+	if mesh then
+		local _, size = mesh:GetBoundingBox()
+		local star = Instance.new("Part")
+		star.Name = "StarGlow"
+		star.Size = Vector3.new(1, 1, 1)
+		star.CFrame = base * CFrame.new(0, size.Y - 1.5, 0)
+		star.Transparency = 1
+		star.Anchored = true
+		star.CanCollide = false
+		star.CanQuery = false
+		star.CastShadow = false
+		local glow = Instance.new("PointLight")
+		glow.Color = Color3.fromRGB(255, 215, 60)
+		glow.Range = 24
+		glow.Brightness = 2
+		glow.Parent = star
+		star.Parent = mesh
+		return
+	end
+	local m = Geo.model(parent, "ChristmasTree")
 	part(m, "Trunk", Vector3.new(1.4 * S, 2 * S, 1.4 * S), base * CFrame.new(0, S, 0), C.trunk, Enum.Material.Wood)
 	local palette = {
 		Color3.fromRGB(230, 30, 40),
@@ -684,6 +709,30 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 	for _, bl in Sleigh.Build(root, tx, ty) do
 		table.insert(blockers, bl)
 		table.insert(fixed, bl)
+	end
+	-- winter decor from stored meshes: snowmen facing the arrivals, present piles under the tree
+	local decor = folder(root, "WinterDecor")
+	if PropModels.has("Snowman") then
+		local face = club.spawnCFrame.Position
+		for i, near in SNOWMEN do
+			local x, y = Vegetation.FindOpenSpot(vegCtx, islands, near[1], near[2], 1.5, 3)
+			local p = toWorld(x, y, GROUND_Y)
+			local at = CFrame.lookAt(p, Vector3.new(face.X, p.Y, face.Z + 0.01))
+			PropModels.place(decor, "Snowman", at, { height = (1.45 + 0.15 * (i % 3)) * S, collide = true })
+			local box = { cx = x, cy = y, L = 2.5, W = 2.5, a = 0 }
+			table.insert(blockers, box)
+			table.insert(fixed, box)
+		end
+	end
+	if PropModels.has("Presents") then
+		local safeAng = math.atan2(ddy, ddx)
+		for i, turn in { 110, -105, 180 } do
+			local a = safeAng + math.rad(turn)
+			local x, y = tx + math.cos(a) * 3.2, ty + math.sin(a) * 3.2
+			local p = toWorld(x, y, GROUND_Y)
+			local at = CFrame.lookAt(p, toWorld(tx, ty, GROUND_Y)) * CFrame.Angles(0, math.rad(20 * i), 0)
+			PropModels.place(decor, "Presents", at, { height = (0.9 - 0.15 * i) * S, shadow = false })
+		end
 	end
 	local spawn = workspace:FindFirstChildOfClass("SpawnLocation")
 	if spawn then
