@@ -1,7 +1,7 @@
 --!strict
 -- Builds the SVC '08 sports park into Workspace.ClubMap.
 --   data:     ClubData (OpenStreetMap: pitches, roads, water, forest, parking)
---   options:  { bag = BagData (3D BAG buildings), personal = { boards, bannerText, logoImage },
+--   options:  { bag = BagData (3D BAG buildings), personal = { boards, bannerText, logoImage, statuePlaque },
 --               mainPitchId = OSM way id, treeSpacing = woodland spacing in metres, site = SiteData override }
 -- Pitch surroundings (masts, fences, dugouts, goals) come from SiteData via Grounds.
 -- Run from Studio edit mode; rebuilding replaces Workspace.ClubMap and resets Terrain.
@@ -13,6 +13,7 @@ local SiteData = require(script.Parent.SiteData)
 local Houses = require(script.Parent.Houses)
 local Site = require(script.Parent.Site)
 local Vegetation = require(script.Parent.Vegetation)
+local Statue = require(script.Parent.Statue)
 
 local S = Geo.S
 local C = Geo.COLORS
@@ -26,6 +27,8 @@ local GROUND_HALF = 320 -- metres: half-size of the snowy ground square
 local RAIL_MARGIN = 2 -- metres between touchline and railing
 local CLUBHOUSE_BAG_ID = "0629100000020429"
 local CHRISTMAS_NEAR = { -111, 83 } -- metres: grass clearing at the car-park entry (search starts here)
+local STATUE_NEAR = { -116.5, 77 } -- metres: champion statue, between the welcome sign and the tree
+local STATUE_FACE = { -10, 7.5 } -- towards the arrivals, like the welcome sign
 
 local DEFAULT_BOARDS = {
 	"SVC '08",
@@ -632,6 +635,12 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 	table.insert(blockers, treeBox)
 	table.insert(fixed, treeBox)
 	vegCtx.clearView = { tx, ty, 16 }
+	-- golden champion statue between the welcome sign and the tree, facing the arrivals like the sign
+	local sx, sy = Vegetation.FindOpenSpot(vegCtx, islands, STATUE_NEAR[1], STATUE_NEAR[2], 2.5, 3)
+	Statue.Build(root, sx, sy, STATUE_FACE[1], STATUE_FACE[2], personal.statuePlaque)
+	local statueBox = { cx = sx, cy = sy, L = 6, W = 6, a = 0 }
+	table.insert(blockers, statueBox)
+	table.insert(fixed, statueBox)
 	local spawn = workspace:FindFirstChildOfClass("SpawnLocation")
 	if spawn then
 		spawn.CFrame = club.spawnCFrame
