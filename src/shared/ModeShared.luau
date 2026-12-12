@@ -12,7 +12,8 @@
 --   Results      results text of the last mode
 --   Catalog      JSON list of { id, name, description, icon, minPlayers, maxPlayers }
 --   Votes        JSON map modeId -> number of suggestions
--- Player attributes: IsHost (boolean), ModeJoined (boolean)
+-- Player attributes: IsHost (boolean), ModeJoined (boolean),
+--   ModePauseExtras (boolean, see PAUSE_EXTRAS)
 
 local ModeShared = {}
 
@@ -29,6 +30,9 @@ ModeShared.RESULTS_SECONDS = 12
 ModeShared.STATE_FOLDER = "ModeState"
 ModeShared.REMOTES_FOLDER = "ModeRemotes"
 ModeShared.WHISTLE_NAME = "Scheidsrechtersfluitje"
+-- player attribute a running mode sets on its participants to make the always-on extras leave them alone: no
+-- vehicles (Server.Vehicles), no Obby launch pad (Server.Obby), no present pickups (Server.Presents)
+ModeShared.PAUSE_EXTRAS = "ModePauseExtras"
 
 ModeShared.COLORS = {
 	red = Color3.fromRGB(200, 16, 46), -- SVC red #C8102E

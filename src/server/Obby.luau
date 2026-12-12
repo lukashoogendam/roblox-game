@@ -31,6 +31,7 @@ local Workspace = game:GetService("Workspace")
 local Economy = require(script.Parent.Economy)
 local ObbyProgress = require(script.Parent.ObbyProgress)
 local Remotes = require(script.Parent.Remotes)
+local ModeShared = require(ReplicatedStorage.Shared.ModeShared)
 local ObbyShared = require(ReplicatedStorage.Shared.ObbyShared)
 
 local Obby = {}
@@ -499,7 +500,12 @@ local function tick()
 			if not st.race and onGlow(returnPad, pos) then
 				Obby.leave(p)
 			end
-		elseif now - st.lastLeft > LAUNCH_COOLDOWN and now - st.lastTp > GRACE and onGlow(launchPad, pos) then
+		elseif
+			now - st.lastLeft > LAUNCH_COOLDOWN
+			and now - st.lastTp > GRACE
+			and not p:GetAttribute(ModeShared.PAUSE_EXTRAS)
+			and onGlow(launchPad, pos)
+		then
 			Obby.enter(p)
 		end
 	end

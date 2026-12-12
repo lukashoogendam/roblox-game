@@ -23,6 +23,7 @@ local Economy = require(script.Parent.Economy)
 local Remotes = require(script.Parent.Remotes)
 local Rendier = require(script.Parent.Rendier)
 local Upgrades = require(script.Parent.Upgrades)
+local ModeShared = require(ReplicatedStorage.Shared.ModeShared)
 local PresentShared = require(ReplicatedStorage.Shared.PresentShared)
 
 local Presents = {}
@@ -490,7 +491,7 @@ end
 
 local function tickPlayer(p: Player, sack: Sack, now: number)
 	local hrp = rootOf(p)
-	if not hrp then
+	if not hrp or p:GetAttribute(ModeShared.PAUSE_EXTRAS) then -- a game mode (e.g. Verstoppertje) has the player
 		sack.lastPos = nil
 		return
 	end

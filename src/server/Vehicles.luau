@@ -10,7 +10,9 @@ local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local ModeShared = require(ReplicatedStorage.Shared.ModeShared)
 local VehicleConfig = require(ReplicatedStorage.Shared.VehicleConfig)
+local Remotes = require(script.Parent.Remotes)
 
 type Vehicle = {
 	model: Model,
@@ -165,6 +167,12 @@ local function setup(model: Instance, kind: VehicleConfig.Tuning)
 	table.insert(vehicles, v)
 
 	prompt.Triggered:Connect(function(player: Player)
+		if player:GetAttribute(ModeShared.PAUSE_EXTRAS) then
+			-- a game mode (e.g. Verstoppertje) is on: no driving away
+			Remotes.event("ModeEvent")
+				:FireClient(player, "tell", { text = "Tijdens het spel mag je niet rijden! 🚫🚗" })
+			return
+		end
 		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
 		if hum and hum.Health > 0 and not seat.Occupant and not hum.SeatPart then
 			seat:Sit(hum)
