@@ -86,6 +86,8 @@ local cameraTaken = false
 local camYaw: Vector3? = nil
 local jumpWasEnabled = true
 local requestRemote: RemoteEvent? = nil
+local lastStreamAsk = 0
+local streamBusy = false
 
 local function now(): number
 	return Workspace:GetServerTimeNow()
@@ -156,6 +158,28 @@ local function resetCar(root: BasePart)
 	if requestRemote then
 		requestRemote:FireServer("reset")
 	end
+end
+
+-- ask the server to stream in the world ahead of a fast car (the road itself is persistent; this brings the
+-- barriers, buildings and scenery in before the car gets there)
+local function streamAhead(root: BasePart)
+	if streamBusy or os.clock() - lastStreamAsk < 0.6 then
+		return
+	end
+	local vel = root.AssemblyLinearVelocity
+	local flat = Vector3.new(vel.X, 0, vel.Z)
+	if flat.Magnitude < 40 then
+		return
+	end
+	lastStreamAsk = os.clock()
+	streamBusy = true
+	local at = root.Position + flat * 2.5
+	task.spawn(function()
+		pcall(function()
+			player:RequestStreamAroundAsync(at, 2)
+		end)
+		streamBusy = false
+	end)
 end
 
 local function approach(x: number, target: number, step: number): number
@@ -248,6 +272,7 @@ local function physics(dt: number)
 		return
 	end
 
+	streamAhead(root)
 	local input = RaceInput.read()
 	local goAt = attr("RaceGoAt")
 	local finished = (attr("RaceFinish") or 0) > 0

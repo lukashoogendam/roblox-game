@@ -5,7 +5,8 @@
 --
 -- Track contract (built by src/build/RaceTrack.luau): Workspace.ClubMap.RaceTrack with attributes IsLoop, Laps,
 -- LengthStuds, TrackName; folders Checkpoints (CP001.. in driving order, LookVector = driving direction, spanning
--- the road), Grid (Slot1..Slot8) and Surface (all drivable road parts).
+-- the road), Grid (Slot1..Slot8) and Surface (all drivable road parts; a
+-- Persistent Model, so it is loaded on every client with StreamingEnabled).
 --
 -- Player attributes while racing (set by the server, read by the HUD):
 --   RaceKind "race" | "practice"      RaceGoAt     server time of GO (countdown before it)

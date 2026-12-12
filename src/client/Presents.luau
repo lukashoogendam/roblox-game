@@ -348,6 +348,14 @@ local function buildSackHud(): () -> ()
 	local function setGuide(on: boolean)
 		local hrp = rootPart()
 		if on and hrp then
+			if target and not target:IsDescendantOf(Workspace) then
+				-- the delivery zone streamed out: drop the old attachment and its beam, find it again
+				target = nil
+				if beam then
+					beam:Destroy()
+					beam = nil
+				end
+			end
 			if not target then
 				local map = Workspace:FindFirstChild("ClubMap")
 				local spot = map and map:FindFirstChild(PresentShared.DELIVERY_NAME)

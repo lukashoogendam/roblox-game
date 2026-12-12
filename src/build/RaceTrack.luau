@@ -2,7 +2,8 @@
 -- Race track on the real roads: from the SVC '08 car park along Van Brienenlaan, Waalsdorperlaan and the
 -- Leidsestraatweg onto the N44 Rijksstraatweg past Wassenaar and up the A44 motorway (RaceTrackData, generated
 -- by tools/race_to_luau.py from OpenStreetMap + 3D BAG). Builds Workspace.ClubMap.RaceTrack:
---   Surface      every drivable road part (route, other carriageway, side roads, viaduct decks)
+--   Surface      every drivable road part (route, other carriageway, side roads, viaduct decks); a Persistent
+--                Model so the road is always loaded on every client
 --   Checkpoints  CP001.. invisible gates in driving order (LookVector = driving direction), CP001 = start line
 --   Grid         Slot1..Slot8 start positions behind CP001
 --   StartLine    chequered start gantry at CP001 + finish gantry at the last checkpoint (sprint)
@@ -419,9 +420,9 @@ local function guardRail(parent: Instance, frame: CFrame, z0: number, z1: number
 	return n
 end
 
--- nearest route distance (studs, flat) and s there for a map-metre point
-local function project(pts: { RoutePt }, x: number, y: number): (number, number)
-	local p = Vector3.new(x * S, 0, -y * S)
+-- nearest route distance (studs, flat) and s there for a world point
+local function projectWorld(pts: { RoutePt }, world: Vector3): (number, number)
+	local p = Vector3.new(world.X, 0, world.Z)
 	local best, bestS = math.huge, 0
 	for i = 1, #pts - 1 do
 		local a = Vector3.new(pts[i].pos.X, 0, pts[i].pos.Z)
@@ -434,6 +435,40 @@ local function project(pts: { RoutePt }, x: number, y: number): (number, number)
 		end
 	end
 	return best, bestS
+end
+
+-- the same for a map-metre point
+local function project(pts: { RoutePt }, x: number, y: number): (number, number)
+	return projectWorld(pts, Vector3.new(x * S, 0, -y * S))
+end
+
+-- true when a world point is off the route's asphalt by at least `margin` studs (barriers must not stand on it)
+local function offRoute(pts: { RoutePt }, world: Vector3, margin: number): boolean
+	local d, s = projectWorld(pts, world)
+	local _, _, _, w = sample(pts, s)
+	return d >= w / 2 + margin
+end
+
+-- pieces [t0, t1] (studs from a) of the line a -> c that stay off the route asphalt
+local function clearRuns(pts: { RoutePt }, a: Vector3, c: Vector3, margin: number): { { number } }
+	local len = (c - a).Magnitude
+	local steps = math.max(1, math.ceil(len / 4))
+	local runs = {}
+	local start: number? = nil
+	for k = 0, steps do
+		local t = len * k / steps
+		local clear = offRoute(pts, a:Lerp(c, k / steps), margin)
+		if clear and not start then
+			start = t
+		elseif not clear and start then
+			table.insert(runs, { start, math.max(start, t - len / steps) })
+			start = nil
+		end
+	end
+	if start then
+		table.insert(runs, { start, len })
+	end
+	return runs
 end
 
 -- s-ranges (studs) where the crash barriers stop: side roads joining, and the turn onto a dual carriageway
@@ -486,6 +521,57 @@ local function railRuns(pts: { RoutePt }, i: number, gaps: { { number } }): { { 
 	return out
 end
 
+-- true when a world point stands on the asphalt of route segment j (rectangle of its width, ends padded)
+local function onSegment(pts: { RoutePt }, j: number, world: Vector3): boolean
+	if j < 1 or j >= #pts then
+		return false
+	end
+	local frame, len = segFrame(pts, j)
+	local l = frame:PointToObjectSpace(world)
+	return math.abs(l.X) < pts[j].w / 2 + 0.6 and l.Z <= 3 and l.Z >= -len - 3
+end
+
+-- route rail of segment i at lateral x, run [z0, z1]: the pieces that do not stick into a wider neighbour's
+-- asphalt where the road widens (slip lanes joining)
+local function railPieces(pts: { RoutePt }, i: number, frame: CFrame, z0: number, z1: number, x: number): { { number } }
+	local steps = math.max(1, math.ceil((z1 - z0) / 2))
+	local out = {}
+	local start: number? = nil
+	for k = 0, steps do
+		local z = z0 + (z1 - z0) * k / steps
+		local w = frame * Vector3.new(x, 0, -z)
+		local clear = not onSegment(pts, i - 1, w) and not onSegment(pts, i + 1, w)
+		if clear and not start then
+			start = z
+		elseif not clear and start then
+			table.insert(out, { start, z - (z1 - z0) / steps })
+			start = nil
+		end
+	end
+	if start then
+		table.insert(out, { start, z1 })
+	end
+	return out
+end
+
+local function routeRail(
+	barriers: Instance,
+	pts: { RoutePt },
+	i: number,
+	frame: CFrame,
+	z0: number,
+	z1: number,
+	x: number
+): number
+	local n = 0
+	for _, piece in railPieces(pts, i, frame, z0, z1, x) do
+		if piece[2] - piece[1] > 1 then
+			n += guardRail(barriers, frame, piece[1], piece[2], x)
+		end
+	end
+	return n
+end
+
 local function buildBarriers(barriers: Instance, pts: { RoutePt }): number
 	local count = 0
 	local gaps = railGaps(pts)
@@ -497,12 +583,12 @@ local function buildBarriers(barriers: Instance, pts: { RoutePt }): number
 		for _, run in railRuns(pts, i, if bridge then {} else gaps) do
 			local z0, z1 = run[1], run[2]
 			if p.oneway and p.kind ~= "r" then
-				count += guardRail(barriers, frame, z0, z1, -p.w / 2 - 1.5)
+				count += routeRail(barriers, pts, i, frame, z0, z1, -p.w / 2 - 1.5)
 			end
 			if p.kind == "m" or bridge then
-				count += guardRail(barriers, frame, z0, z1, p.w / 2 + 1.5)
+				count += routeRail(barriers, pts, i, frame, z0, z1, p.w / 2 + 1.5)
 				if bridge and not p.oneway then
-					count += guardRail(barriers, frame, z0, z1, -p.w / 2 - 1.5)
+					count += routeRail(barriers, pts, i, frame, z0, z1, -p.w / 2 - 1.5)
 				end
 			end
 		end
@@ -546,30 +632,38 @@ local function buildBarriers(barriers: Instance, pts: { RoutePt }): number
 				continue
 			end
 			local frame = CFrame.lookAt(a, c)
-			local len = (c - a).Magnitude
-			if b.k == "g" then
-				count += guardRail(barriers, frame, 0, len, 0)
-			else
-				local h = b.h * S
-				local wall = part(
-					barriers,
-					"NoiseBarrier",
-					Vector3.new(0.8, h, len + 0.8),
-					frame * CFrame.new(0, h / 2, -len / 2),
-					Color3.fromRGB(110, 84, 62),
-					Enum.Material.WoodPlanks
-				)
-				solid(wall)
-				local cap = part(
-					barriers,
-					"Snow",
-					Vector3.new(1.2, 0.4, len + 0.8),
-					frame * CFrame.new(0, h + 0.2, -len / 2),
-					C.snow,
-					Enum.Material.Snow
-				)
-				deco(cap)
-				count += 2
+			-- OSM lines are drawn straight between nodes, so on a bend they can cut across the (wider) race
+			-- asphalt: only build the pieces that stay off it
+			for _, run in clearRuns(pts, a, c, 1.2) do
+				local z0, z1 = run[1], run[2]
+				local len = z1 - z0
+				if len < 1 then
+					continue
+				end
+				if b.k == "g" then
+					count += guardRail(barriers, frame, z0, z1, 0)
+				else
+					local h = b.h * S
+					local wall = part(
+						barriers,
+						"NoiseBarrier",
+						Vector3.new(0.8, h, len + 0.8),
+						frame * CFrame.new(0, h / 2, -(z0 + len / 2)),
+						Color3.fromRGB(110, 84, 62),
+						Enum.Material.WoodPlanks
+					)
+					solid(wall)
+					local cap = part(
+						barriers,
+						"Snow",
+						Vector3.new(1.2, 0.4, len + 0.8),
+						frame * CFrame.new(0, h + 0.2, -(z0 + len / 2)),
+						C.snow,
+						Enum.Material.Snow
+					)
+					deco(cap)
+					count += 2
+				end
 			end
 		end
 	end
@@ -1302,6 +1396,86 @@ local function checkClubBuildings(root: Instance, surface: Instance): number
 	return n
 end
 
+-- deepest sideways intrusion (studs) of part `hit` into the drivable width of `road`, between 0.3 and 8 studs over
+-- its top (where a car body is); <= 0 when it stays off the road
+local function intrusion(road: BasePart, hit: BasePart): (number, number)
+	local top = road.CFrame * CFrame.new(0, road.Size.Y / 2, 0)
+	local hw, hl = road.Size.X / 2, road.Size.Z / 2
+	local size = hit.Size
+	local nx = math.clamp(math.ceil(size.X / 1.5), 1, 24)
+	local ny = math.clamp(math.ceil(size.Y / 1.5), 1, 12)
+	local nz = math.clamp(math.ceil(size.Z / 1.5), 1, 24)
+	local deepest, side = -math.huge, 1
+	for ix = 0, nx do
+		for iy = 0, ny do
+			for iz = 0, nz do
+				local lp = Vector3.new((ix / nx - 0.5) * size.X, (iy / ny - 0.5) * size.Y, (iz / nz - 0.5) * size.Z)
+				local r = top:PointToObjectSpace(hit.CFrame:PointToWorldSpace(lp))
+				if r.Y > 0.3 and r.Y < 8 and math.abs(r.Z) < hl then
+					local depth = hw - math.abs(r.X)
+					if depth > deepest then
+						deepest, side = depth, if r.X >= 0 then 1 else -1
+					end
+				end
+			end
+		end
+	end
+	return deepest, side
+end
+
+-- club-map props (street lights, trees, bollards, hedges) whose colliders stand on the race asphalt: shift them
+-- sideways off it, so nothing solid sits in the road (the club map's own kerb lines differ from the OSM widths)
+local function clearClubProps(root: Instance, model: Model, surface: Instance): number
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local exclude: { Instance } = { model }
+	local houses = root:FindFirstChild("Buildings")
+	if houses then
+		table.insert(exclude, houses) -- houses are reported by checkClubBuildings, never moved
+	end
+	params.FilterDescendantsInstances = exclude
+	params.RespectCanCollide = true
+	local moved: { [Instance]: boolean } = {}
+	local n = 0
+	for _ = 1, 3 do
+		local again = false
+		for _, road in surface:GetChildren() do
+			if not road:IsA("BasePart") or road:GetAttribute("RoadKind") == nil then
+				continue
+			end
+			local top = road.CFrame * CFrame.new(0, road.Size.Y / 2, 0)
+			for _, hit in
+				workspace:GetPartBoundsInBox(top * CFrame.new(0, 4.2, 0), road.Size + Vector3.new(0, 8, 0), params)
+			do
+				if hit:IsA("Terrain") or not hit:IsDescendantOf(root) then
+					continue
+				end
+				local depth, side = intrusion(road, hit)
+				if depth <= 0 then
+					continue
+				end
+				-- move the whole prop: the outermost model under a folder, else the loose part
+				local unit: PVInstance = hit
+				local up = hit.Parent
+				while up and up:IsA("Model") and up ~= root do
+					unit = up
+					up = up.Parent
+				end
+				unit:PivotTo(unit:GetPivot() + road.CFrame.RightVector * side * (depth + 1))
+				if not moved[unit] then
+					moved[unit] = true
+					n += 1
+				end
+				again = true
+			end
+		end
+		if not again then
+			break
+		end
+	end
+	return n
+end
+
 -- ── entry point ───────────────────────────────────────────────────────────
 
 function RaceTrack.Build(root: Instance): string
@@ -1315,7 +1489,12 @@ function RaceTrack.Build(root: Instance): string
 	local pts = loadRoute()
 
 	local terrainSummary = buildTerrain(pts)
-	local surface = folder(model, "Surface")
+	-- the drivable road is a Persistent model: a car at 200 studs/s can outrun streaming, and the raycast
+	-- suspension needs the road under it on the driver's client, whatever has streamed in around it
+	local surface = Instance.new("Model")
+	surface.Name = "Surface"
+	surface.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+	surface.Parent = model
 	local markings = folder(model, "Markings")
 	local n = 0
 	n += buildRouteSurface(surface, pts)
@@ -1340,6 +1519,7 @@ function RaceTrack.Build(root: Instance): string
 	model:SetAttribute("TrackName", Data.name)
 	model.Parent = root
 	local blocked = checkClubBuildings(root, surface)
+	local shifted = clearClubProps(root, model, surface)
 
 	local parts = 0
 	for _, d in model:GetDescendants() do
@@ -1348,7 +1528,7 @@ function RaceTrack.Build(root: Instance): string
 		end
 	end
 	return string.format(
-		"RaceTrack '%s': %.0f m (%.0f studs, start->finish), %d checkpoints, %d parts (%d surface, %d road/deco, %d buildings, %d trees), %s, %d club houses on the road, %.1fs",
+		"RaceTrack '%s': %.0f m (%.0f studs, start->finish), %d checkpoints, %d parts (%d surface, %d road/deco, %d buildings, %d trees), %s, %d club houses on the road, %d props moved off it, %.1fs",
 		Data.name,
 		(finishS - startS) / S,
 		finishS - startS,
@@ -1360,6 +1540,7 @@ function RaceTrack.Build(root: Instance): string
 		nt,
 		terrainSummary,
 		blocked,
+		shifted,
 		os.clock() - started
 	)
 end
