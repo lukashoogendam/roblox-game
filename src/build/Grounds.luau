@@ -322,6 +322,16 @@ function Grounds.Build(parent: Instance, site: { Feature }, pitches: { Pitch }, 
 	for _, f in dugouts do
 		table.insert(cuts, { p = f.ctr, half = (f.len or 6) / 2 + 0.4, reach = 1.2 })
 	end
+	-- footbridges over the ditches lead somewhere: open any fence at either end of a deck
+	-- (the survey shows few gates as gaps; a bridge ending at a closed rail traps players)
+	for _, f in byKind(site, "bridge_deck") do
+		local b = Geo.obb(f.c)
+		local ux, uy = math.cos(b.a), math.sin(b.a)
+		for _, sgn in { -1, 1 } do
+			local ex, ey = b.cx + sgn * ux * (b.L / 2 + 1), b.cy + sgn * uy * (b.L / 2 + 1)
+			table.insert(cuts, { p = { ex, ey }, half = b.W / 2 + 0.8, reach = 3 })
+		end
+	end
 	local fenceFolder = folder(root, "Fences")
 	local pieces: { Piece } = {}
 	for _, f in byKind(site, "fence") do
