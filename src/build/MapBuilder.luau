@@ -14,6 +14,7 @@ local Houses = require(script.Parent.Houses)
 local Site = require(script.Parent.Site)
 local Vegetation = require(script.Parent.Vegetation)
 local Statue = require(script.Parent.Statue)
+local GiftSafe = require(script.Parent.GiftSafe)
 
 local S = Geo.S
 local C = Geo.COLORS
@@ -29,6 +30,7 @@ local CLUBHOUSE_BAG_ID = "0629100000020429"
 local CHRISTMAS_NEAR = { -111, 83 } -- metres: grass clearing at the car-park entry (search starts here)
 local STATUE_NEAR = { -116.5, 77 } -- metres: champion statue, between the welcome sign and the tree
 local STATUE_FACE = { -10, 7.5 } -- towards the arrivals, like the welcome sign
+local SAFE_FROM_TREE = 4.3 -- metres from the tree's centre towards the statue: at the edge of the lowest branches
 
 local DEFAULT_BOARDS = {
 	"SVC '08",
@@ -641,6 +643,15 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 	local statueBox = { cx = sx, cy = sy, L = 6, W = 6, a = 0 }
 	table.insert(blockers, statueBox)
 	table.insert(fixed, statueBox)
+	-- gift safe under the tree on the statue side, door facing the statue (and the arrivals)
+	local ddx, ddy = sx - tx, sy - ty
+	local dlen = math.max(math.sqrt(ddx * ddx + ddy * ddy), 0.01)
+	ddx, ddy = ddx / dlen, ddy / dlen
+	local gx, gy = tx + ddx * SAFE_FROM_TREE, ty + ddy * SAFE_FROM_TREE
+	GiftSafe.Build(root, gx, gy, ddx, ddy)
+	local safeBox = { cx = gx, cy = gy, L = 3, W = 3, a = 0 }
+	table.insert(blockers, safeBox)
+	table.insert(fixed, safeBox)
 	local spawn = workspace:FindFirstChildOfClass("SpawnLocation")
 	if spawn then
 		spawn.CFrame = club.spawnCFrame
