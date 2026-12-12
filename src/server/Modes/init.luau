@@ -19,6 +19,8 @@
 --     onPlayerLeft = function(ctx, player) end, -- optional; a participant left the server / opted out
 --   }
 -- It is registered automatically (ModuleScripts here that do not look like a mode are ignored).
+-- When it starts, every participant is taken out of vehicle seats and the free-play Obby, and gets the
+-- ModePauseExtras attribute until the mode ends or they leave it.
 --
 -- ctx (given to start/stop/onPlayerLeft):
 --   ctx.mode                  the mode table
@@ -40,6 +42,7 @@ local Janitor = require(ReplicatedStorage.Shared.Janitor)
 local ModeShared = require(ReplicatedStorage.Shared.ModeShared)
 local Economy = require(script.Parent.Economy)
 local Hosts = require(script.Parent.Hosts)
+local Obby = require(script.Parent.Obby)
 local Remotes = require(script.Parent.Remotes)
 
 local STATE = ModeShared.STATE
@@ -122,6 +125,29 @@ local function setJoined(p: Player, on: boolean)
 	p:SetAttribute("ModeJoined", if on then true else nil)
 end
 
+-- get a participant out of whatever they were doing before the mode moves them: out of a vehicle seat (or
+-- the mode's teleport drags the car along), off the free-play Obby (or its fall check pulls them back up to
+-- the sky), and the always-on extras paused while the mode runs (cleared again in finish / drop)
+local function prepare(p: Player, mode: Mode)
+	p:SetAttribute(ModeShared.PAUSE_EXTRAS, true)
+	local char = p.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local seat = hum and hum.SeatPart
+	if hum and seat then
+		local weld = seat:FindFirstChild("SeatWeld")
+		if weld then
+			weld:Destroy()
+		end
+		hum.Sit = false
+	end
+	if mode.id ~= "obbyrace" and p:GetAttribute("ObbyActive") then
+		local ok, err = pcall(Obby.leave, p, true)
+		if not ok then
+			warn("ModeManager: Obby.leave failed:", err)
+		end
+	end
+end
+
 local function enter(newState: string, mode: Mode?, seconds: number?)
 	state = newState
 	phaseToken += 1
@@ -175,6 +201,9 @@ local function finish(c: Ctx, earned: { [Player]: number }, resultsText: string)
 		end
 	end
 	c.janitor:cleanup()
+	for _, p in joined do
+		p:SetAttribute(ModeShared.PAUSE_EXTRAS, nil)
+	end
 	enter(STATE.Results, mode, ModeShared.RESULTS_SECONDS)
 	set("Results", resultsText)
 	for _, p in joined do
@@ -255,6 +284,9 @@ local function beginRunning(token: number)
 		return
 	end
 	joined = players
+	for _, p in players do
+		prepare(p, mode)
+	end
 	local c = makeCtx(mode, table.clone(players))
 	ctx = c
 	enter(STATE.Running, mode, nil)
@@ -357,6 +389,9 @@ local function drop(p: Player)
 			if #c.participants == 0 then
 				c.endMode("Iedereen is gestopt, dus het spel is afgelopen.")
 			end
+		end
+		if p.Parent then
+			p:SetAttribute(ModeShared.PAUSE_EXTRAS, nil)
 		end
 	end
 end

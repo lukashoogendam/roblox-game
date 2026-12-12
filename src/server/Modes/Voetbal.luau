@@ -1248,6 +1248,9 @@ inputRemote.OnServerEvent:Connect(function(p: Player, action: any, dir: any, pow
 	if dir.X ~= dir.X or dir.Z ~= dir.Z or power ~= power then -- NaN
 		return
 	end
+	if dir.Magnitude > 1e4 then -- huge / infinite: .Unit would turn into NaN and break the ball
+		return
+	end
 	local now = os.clock()
 	if now - (lastInput[p] or 0) < 0.15 then
 		return

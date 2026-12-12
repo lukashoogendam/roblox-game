@@ -22,6 +22,7 @@
 --   Obby.raceStage(player) -> number   race checkpoint
 --   Obby.raceDrop(player)              one racer out (back down to the club)
 --   Obby.raceEnd()                     race over: every racer back down to the club
+--   Obby.leave(player, stay?)          out of free play (stay = no teleport down; used when a game mode starts)
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -152,7 +153,9 @@ end
 
 function Obby.enter(p: Player)
 	local st = state(p)
-	if st.active or #pads == 0 then
+	local rec = ObbyProgress.get(p)
+	-- wait for the saved progress: before it is in, best = 1 and every checkpoint would pay out again
+	if st.active or #pads == 0 or not rec or not rec.isLoaded then
 		return
 	end
 	st.active = true
@@ -162,7 +165,8 @@ function Obby.enter(p: Player)
 	task.spawn(teleport, p, pads[cp].spawn)
 end
 
-function Obby.leave(p: Player)
+-- stay: leave the course where you are (a game mode is about to move the player itself)
+function Obby.leave(p: Player, stay: boolean?)
 	local st = state(p)
 	if not st.active then
 		return
@@ -175,7 +179,11 @@ function Obby.leave(p: Player)
 	if hrp then
 		hrp.Anchored = false
 	end
-	task.spawn(teleport, p, groundSpot())
+	if stay then
+		st.lastTp = os.clock()
+	else
+		task.spawn(teleport, p, groundSpot())
+	end
 end
 
 local function reach(p: Player, index: number)

@@ -268,8 +268,15 @@ function Mode.stop(_ctx: any)
 	-- checkpoints and anchored runners are cleaned up by the janitor
 end
 
-function Mode.onPlayerLeft(_ctx: any, _p: Player)
-	-- nothing to do: the loop only looks at ctx.participants
+function Mode.onPlayerLeft(_ctx: any, p: Player)
+	-- the loop only looks at ctx.participants, but someone who opts out during the countdown is still held on
+	-- the start line (the release only goes through ctx.participants)
+	if p.Parent then
+		local hrp = rootOf(p)
+		if hrp then
+			hrp.Anchored = false
+		end
+	end
 end
 
 return Mode
