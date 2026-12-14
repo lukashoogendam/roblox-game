@@ -2,9 +2,12 @@
 -- Client side of the shared ball (rules: ReplicatedStorage.Shared.Ball, server: src/server/Ball). Switched on by
 -- the player attribute BalSpel, for "Wedstrijd op veld 1" and the Dribbelparcours.
 --
---   * Dribbling: while you have the ball your computer simulates it (the server gave you network ownership), so
---     every touch is instant. Small touches push it ahead, more at sprint pace; standing still it settles at
---     your feet.
+--   * Dribbling: while you have the ball your computer simulates it (the server gave you network ownership) and
+--     Ball.dribble steers it every frame: just in front of your feet, a little touch out and back with every
+--     step, curled round you on sharp turns. You lose it only by a tackle, a kick, or a clear mistake (it gets
+--     stuck against a cone or board): then this client tells the server ("lost").
+--   * Pickups: when a loose ball is at your feet on your own screen, this client claims it ("claim"). Your own
+--     ball (Dribbelparcours) is dribbled at once; the server confirms.
 --   * Actions (only the ones in BalActies):
 --       SCHIET  hold for power (meter), aimed where the camera looks (look up to lift it); a little aim assist
 --               towards the goal. Keyboard F / left click, gamepad R2, touch button.
@@ -63,8 +66,13 @@ local sprinting = false
 local lastSprintAt = 0
 local charging: string? = nil
 local chargeStart = 0
-local lastTouch = 0
-local noDribbleUntil = 0
+local carry = Ball.newCarry()
+local wasHolding = false
+local lastHolderAttr: any = nil
+local releaseUntil = 0 -- after my kick or a mistake: hands off, although the Holder attribute still says me
+local predictUntil = 0 -- my own ball: dribble it already, the server confirms the claim within this time
+local noClaimUntil = 0
+local lastClaim = 0
 local lastKick = 0
 local lastTackle = -99
 local tackleMover: Instance? = nil
@@ -136,6 +144,52 @@ end
 
 local function iSimulate(b: BasePart): boolean
 	return b:GetAttribute(Ball.A_OWNER) == player.UserId and not b.Anchored
+end
+
+-- do I have the ball on this screen? (held and not just released, or my own ball claimed a moment ago)
+local function holdingNow(b: BasePart): boolean
+	local now = os.clock()
+	if iHold(b) then
+		return now >= releaseUntil
+	end
+	return b:GetAttribute(Ball.A_HOLDER) == 0 and now < predictUntil
+end
+
+-- follow the server's Holder attribute
+local trackedBall: BasePart? = nil
+local function trackHolder(b: BasePart)
+	if b ~= trackedBall then
+		-- a new ball (e.g. a new Dribbelparcours run): nothing of the old ball's hand-off state carries over
+		trackedBall = b
+		lastHolderAttr = nil
+		wasHolding = false
+		releaseUntil, predictUntil, noClaimUntil = 0, 0, 0
+	end
+	local hv = b:GetAttribute(Ball.A_HOLDER)
+	local now = os.clock()
+	if hv ~= lastHolderAttr then
+		lastHolderAttr = hv
+		if hv == player.UserId then
+			predictUntil = 0
+		else
+			releaseUntil = 0 -- my kick / mistake is confirmed, or someone else has it
+			if hv ~= 0 then
+				predictUntil = 0
+			end
+		end
+	end
+	if predictUntil > 0 and now >= predictUntil and hv ~= player.UserId then
+		-- the server did not confirm my claim: wait a little before trying again
+		predictUntil = 0
+		noClaimUntil = now + 0.8
+	end
+end
+
+-- hands off the ball for now (after a kick or a mistake)
+local function letGo(now: number, noClaim: number)
+	releaseUntil = now + 1.5
+	predictUntil = 0
+	noClaimUntil = now + noClaim
 end
 
 local function play3(asset: string, pitch: number, volume: number)
@@ -359,11 +413,11 @@ local function plan(kind: string, power: number, b: BasePart, hum: Humanoid, roo
 end
 
 local function canKickNow(b: BasePart, root: BasePart): boolean
-	if iHold(b) then
-		return true
+	local d = Ball.flat(b.Position - root.Position).Magnitude
+	if holdingNow(b) then
+		return d < Ball.FEEL.HOLD_KICK_RANGE
 	end
 	local holder = b:GetAttribute(Ball.A_HOLDER)
-	local d = Ball.flat(b.Position - root.Position).Magnitude
 	return holder == 0 and d < Ball.KICK_RANGE and b.Position.Y - root.Position.Y < 4
 end
 
@@ -385,16 +439,12 @@ local function kick(kind: string, power: number)
 	end
 	local dir, p, loft = plan(kind, power, b, hum, root)
 	if iSimulate(b) then
+		-- straight from where the ball is (it is at your feet; your body does not touch it)
 		local v = Ball.kickVelocity(kind, dir, p, loft)
-		-- start it just in front of the foot, so it never flies back through you
-		local start = root.Position + dir * Ball.FEET
-		if Ball.flat(b.Position - start).Magnitude > 1.5 then
-			b.CFrame = CFrame.new(Vector3.new(start.X, b.Position.Y, start.Z))
-		end
 		b.AssemblyLinearVelocity = v
 		b.AssemblyAngularVelocity = Ball.spin(v)
 	end
-	noDribbleUntil = now + 0.5
+	letGo(now, 0.45)
 	inputRemote:FireServer("kick", kind, dir, p, loft)
 	play3(KICK_SOUND, 1.35 - p * 0.45, 0.35 + p * 0.5)
 end
@@ -801,6 +851,9 @@ local function setActive(on: boolean)
 		end
 		walkHum, savedWalk = nil, nil
 		ball = nil
+		wasHolding = false
+		lastHolderAttr = nil
+		releaseUntil, predictUntil, noClaimUntil = 0, 0, 0
 		updateArrow(nil, nil, nil)
 	end
 end
@@ -850,41 +903,71 @@ local function stepMovement(dt: number, hum: Humanoid, holding: boolean)
 	end
 end
 
+-- a loose ball at my feet (on my screen, so without lag): ask the server for it
+local function tryClaim(b: BasePart, root: BasePart, now: number)
+	if
+		b:GetAttribute(Ball.A_HOLDER) ~= 0
+		or b.Anchored
+		or now < noClaimUntil
+		or now - lastClaim < Ball.FEEL.CLAIM_GAP
+		or stunned()
+	then
+		return
+	end
+	local rel = b.Position - root.Position
+	if Ball.flat(rel).Magnitude > Ball.FEEL.PICKUP or rel.Y > 2.5 then
+		return
+	end
+	lastClaim = now
+	inputRemote:FireServer("claim")
+	if b:GetAttribute(Ball.A_PERSONAL) == player.UserId and iSimulate(b) then
+		predictUntil = now + Ball.FEEL.CLAIM_PREDICT
+	end
+end
+
 local function stepBall(dt: number, b: BasePart, char: Model, hum: Humanoid, root: BasePart)
+	trackHolder(b)
+	local now = os.clock()
+	local holding = holdingNow(b)
+	if holding ~= wasHolding then
+		wasHolding = holding
+		if holding then
+			carry = Ball.newCarry()
+		end
+	end
+	if not holding then
+		tryClaim(b, root, now)
+	end
 	if not iSimulate(b) then
 		return
 	end
-	local now = os.clock()
 	local vel = b.AssemblyLinearVelocity
 	local onGround = grounded(b, char)
-	if iHold(b) and now >= noDribbleUntil then
-		local look = root.CFrame.LookVector
-		local newV, touched = Ball.dribble(
+	if holding then
+		local newV, touched, lost = Ball.dribble(
+			carry,
 			b.Position,
 			vel,
 			root.Position,
 			root.AssemblyLinearVelocity,
 			hum.MoveDirection,
-			look,
-			now - lastTouch,
+			root.CFrame.LookVector,
 			onGround,
+			sprinting,
 			dt
 		)
+		b.AssemblyLinearVelocity = newV
+		b.AssemblyAngularVelocity = Ball.spin(newV)
 		if touched then
-			lastTouch = now
-			play3(KICK_SOUND, 1.9, 0.12)
+			play3(KICK_SOUND, 1.9, 0.1)
 		end
-		if newV then
-			b.AssemblyLinearVelocity = newV
-			b.AssemblyAngularVelocity = Ball.spin(newV)
-			return
+		if lost then
+			letGo(now, 0.6)
+			inputRemote:FireServer("lost")
 		end
-		if onGround then
-			local nv = Ball.damp(vel, dt, Ball.HELD_DAMP)
-			b.AssemblyLinearVelocity = nv
-			b.AssemblyAngularVelocity = Ball.spin(nv)
-		end
-	elseif onGround and math.abs(vel.Y) < 3 then
+		return
+	end
+	if onGround and math.abs(vel.Y) < 3 then
 		-- a loose ball this computer simulates (just kicked, or a personal ball): rolling resistance
 		local nv = Ball.damp(vel, dt, Ball.ROLL_DAMP)
 		b.AssemblyLinearVelocity = nv
@@ -932,7 +1015,7 @@ local function updateHud()
 	local b = ball
 	local shoot = buttons.shoot
 	if b and shoot then
-		shoot.BackgroundColor3 = if iHold(b) then C.green else C.red
+		shoot.BackgroundColor3 = if holdingNow(b) then C.green else C.red
 	end
 	local sprintBtn = buttons.sprint
 	if sprintBtn then
@@ -963,7 +1046,7 @@ local function preSim(dt: number)
 	local char, hum, root = character()
 	local b = findBall()
 	if hum then
-		stepMovement(dt, hum, b ~= nil and iHold(b))
+		stepMovement(dt, hum, b ~= nil and holdingNow(b))
 	end
 	if b and char and hum and root then
 		stepBall(dt, b, char, hum, root)

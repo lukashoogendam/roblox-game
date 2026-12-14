@@ -31,28 +31,31 @@ export type Checkpoint = { x: number, name: string }
 -- cone slalom
 Course.CONES = {} :: { Cone }
 for i = 1, 6 do
-	table.insert(Course.CONES, { x = 16 + (i - 1) * 9, z = 0, side = if i % 2 == 1 then 1 else -1 })
+	table.insert(Course.CONES, { x = 14 + (i - 1) * 10, z = 0, side = if i % 2 == 1 then 1 else -1 })
 end
 
--- gates to dribble through
+-- gates to dribble through (half = half the opening between the posts' centres; wide enough for kids)
 Course.GATES = {
-	{ x = 78, z = -4, half = 3.5 },
-	{ x = 90, z = 4, half = 3.5 },
-	{ x = 102, z = -3, half = 3.5 },
+	{ x = 77, z = -4, half = 4 },
+	{ x = 90, z = 4, half = 4 },
+	{ x = 103, z = -3, half = 4 },
 } :: { Gate }
 
--- zig-zag lane between low boards (centre line)
+-- zig-zag lane between boards (centre line). Gentle turns (65-83 degrees) and a corridor ZIG_HALF*2 wide; the
+-- boards are mitred at the corners (Course.zigBoards), so the corridor keeps its width all the way through.
 Course.ZIG = {
 	Vector2.new(114, 0),
-	Vector2.new(122, -5.5),
-	Vector2.new(130, 5.5),
-	Vector2.new(138, -5.5),
-	Vector2.new(146, 0),
+	Vector2.new(123, -4),
+	Vector2.new(132, 4),
+	Vector2.new(141, -4),
+	Vector2.new(150, 0),
 }
-Course.ZIG_HALF = 3.6 -- half the width between the boards
+Course.ZIG_HALF = 4 -- half the width between the boards' inner faces
+Course.ZIG_BOARD_T = 0.4 -- board thickness
+Course.ZIG_BOARD_H = 1.8 -- board height (above the ball's centre, so it cannot hop over)
 
--- plank over the ice
-Course.PLANK = { rampIn = 156, from = 161, to = 181, rampOut = 186, half = 2.6, top = 1.6 }
+-- plank over the ice (half = half its width: 6.4 studs wide, the ball is 2.2)
+Course.PLANK = { rampIn = 156, from = 161, to = 181, rampOut = 186, half = 3.2, top = 1.6 }
 Course.ICE_HALF = 8
 
 -- hurdles the ball has to be chipped over
@@ -92,6 +95,30 @@ function Course.zigDistance(x: number, z: number): number
 		end
 	end
 	return best
+end
+
+-- the zig-zag boards' centre lines for side s (-1 / +1): a polyline of points, one per ZIG point, where the
+-- boards of neighbouring segments meet (mitred joins: no board sticks into the next segment, no gaps)
+function Course.zigBoards(s: number): { Vector2 }
+	local Z = Course.ZIG
+	local off = (Course.ZIG_HALF + Course.ZIG_BOARD_T / 2) * s
+	local out = {}
+	for i, p in Z do
+		local n: Vector2
+		if i == 1 or i == #Z then
+			local d = if i == 1 then (Z[2] - Z[1]).Unit else (Z[#Z] - Z[#Z - 1]).Unit
+			n = Vector2.new(-d.Y, d.X)
+		else
+			local d1 = (p - Z[i - 1]).Unit
+			local d2 = (Z[i + 1] - p).Unit
+			local n1 = Vector2.new(-d1.Y, d1.X)
+			local n2 = Vector2.new(-d2.Y, d2.X)
+			local m = (n1 + n2).Unit
+			n = m / m:Dot(n1)
+		end
+		table.insert(out, p + n * off)
+	end
+	return out
 end
 
 -- the frame of lane i (X along the course, origin on the start pad)

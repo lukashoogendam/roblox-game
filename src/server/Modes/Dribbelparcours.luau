@@ -61,10 +61,13 @@ function Mode.start(ctx: any)
 	end)
 	Dribbel.raceBegin(ctx.participants, onFinish)
 	ctx.announce("Dribbelparcours op veld 3! Op je plaatsen...")
+	ctx.setStatus("Op je plaatsen...")
+	task.wait(1.5) -- the "Baan N" splash first
+	if not ctx.active() then
+		return
+	end
 	for n = 3, 1, -1 do
-		for _, p in ctx.participants do
-			ctx.tell(p, tostring(n) .. "...")
-		end
+		Dribbel.raceCount(n)
 		ctx.setStatus("Start over " .. n .. "...")
 		task.wait(1)
 		if not ctx.active() then

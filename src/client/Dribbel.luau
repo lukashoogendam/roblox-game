@@ -241,6 +241,12 @@ local function onEvent(kind: string, data: any)
 			UiSound.chime(0.6, 0.5)
 		end
 	elseif kind == "reset" then
+		-- penalties for the section you redo are forgiven
+		local np = tonumber(data.penalty)
+		if np then
+			penalty = np
+			penaltyLabel.Text = if penalty > 0 then string.format("+%d s straf", penalty) else ""
+		end
 		showSplash(tostring(data.text), "Terug naar: " .. tostring(data.checkpoint), C.navyLight, 1.6)
 		UiSound.chime(0.7, 0.5)
 	elseif kind == "finish" then

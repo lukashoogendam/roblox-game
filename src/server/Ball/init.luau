@@ -4,15 +4,21 @@
 --
 --   local h = BallServer.create({ parent = folder, cframe = cf, actors = fn, canTake = fn, personal = player })
 --   BallServer.enable(player, h, actor, { actions = "shoot,pass,lob,sprint,tackle", team = 1, goal = cf, goalW = 9 })
---   h:setHolder(actor) / h:freeze(cf) / h:release() / h:deflect(velocity) / h:destroy()
+--   h:setHolder(actor) / h:freeze(cf) / h:release() / h:place(cf) / h:deflect(velocity) / h:destroy()
 --   BallServer.disable(player)
 --
--- Possession: a loose ball is taken by the nearest actor (from opts.actors) in PICKUP range that opts.canTake
--- allows; an opponent can intercept a heavy touch (STEAL) or win the ball with a tackle. A keeper (bot actor)
--- is given the ball by the mode with h:setHolder; the ball then sits in his hands (anchored).
--- Ownership: the holder's client simulates the ball (smooth dribbling); the kicker keeps it KEEP_AFTER_KICK
--- seconds after a kick; otherwise the server (or, for a personal ball, always its player).
--- Validation: the holder must stay within LOSE studs, and nothing goes faster than MAX_SPEED.
+-- Possession: a player's client claims a loose ball at its feet ("claim"; the server accepts it with a lag margin
+-- if opts.canTake allows), and the server also gives it to the nearest actor in PICKUP range as a fallback. The
+-- ball is only lost by a tackle, a kick, a keeper, a clear mistake the holder's client reports ("lost"), a ball
+-- far from its holder for a while (LEASH), or a really heavy touch an opponent runs onto (STEAL). A keeper (bot
+-- actor) is given the ball by the mode with h:setHolder; the ball then sits in his hands (anchored).
+-- Ownership (who simulates it) changes as rarely as possible: the holder; after a kick the kicker until the ball
+-- is slow and away from him; a slow loose ball the nearest player; a personal ball always its player. The server
+-- only simulates it for SERVER_HOLD seconds after it moved it itself (place, deflect, release), for restarts and
+-- for keeper actions.
+-- Validation is loose on purpose: a client ball that jumps further than MAX_SPEED allows, or goes far faster
+-- than MAX_SPEED, is taken back and put where it last was.
+-- All feel numbers: Ball.FEEL in ReplicatedStorage.Shared.Ball.
 
 local CollectionService = game:GetService("CollectionService")
 local HttpService = game:GetService("HttpService")
@@ -60,6 +66,12 @@ export type Handle = {
 	kickKind: string,
 	kickId: number,
 	ownerPlayer: Player?,
+	ownerSince: number, -- os.clock() of the last ownership switch
+	serverUntil: number, -- os.clock() until which the server simulates the ball (after it moved it)
+	kickOwner: Actor?, -- the kicker who simulates his own kick
+	leashSince: number?, -- the ball has been far from the holder since then
+	goodPos: Vector3, -- last plausible position (anti-teleport)
+	goodT: number,
 	noTake: { [number]: number }, -- actor id -> os.clock() until which they cannot take the ball
 	paused: boolean,
 	destroyed: boolean,
@@ -83,6 +95,8 @@ type Binding = {
 
 local WHITE = Color3.fromRGB(245, 245, 245)
 local RED = Color3.fromRGB(200, 16, 46)
+
+local F = Ball.FEEL
 
 local balls: { Handle } = {}
 local bound: { [Player]: Binding } = {}
@@ -218,7 +232,34 @@ local function setOwner(h: Handle, p: Player?)
 		end)
 	end
 	h.ownerPlayer = p
+	h.ownerSince = os.clock()
+	h.goodPos = part.Position
+	h.goodT = os.clock()
 	part:SetAttribute(Ball.A_OWNER, if p then p.UserId else 0)
+end
+
+-- unanchor the ball and give it to the server explicitly: an unanchored part falls back to automatic ownership,
+-- and setOwner skips the call when the server already "owns" it
+local function unanchor(h: Handle)
+	local part = h.part
+	if not part.Anchored then
+		return
+	end
+	part.Anchored = false
+	if part.Parent then
+		pcall(function()
+			part:SetNetworkOwner(nil)
+		end)
+	end
+	h.ownerPlayer = nil
+	part:SetAttribute(Ball.A_OWNER, 0)
+end
+
+-- the server simulates the ball for a moment (it just moved it itself)
+local function serverHold(h: Handle, seconds: number)
+	h.serverUntil = math.max(h.serverUntil, os.clock() + seconds)
+	h.kickOwner = nil
+	setOwner(h, nil)
 end
 
 local function flatDist(a: Vector3, b: Vector3): number
@@ -231,8 +272,10 @@ local function setHolder(self: Handle, a: Actor?)
 	local prev = self.holder
 	self.holder = a
 	self.holdSince = os.clock()
+	self.leashSince = nil
 	if a then
 		self.lastTouch = a
+		self.kickOwner = nil
 	end
 	self.part:SetAttribute(Ball.A_HOLDER, if a then a.id else 0)
 	local part = self.part
@@ -243,7 +286,7 @@ local function setHolder(self: Handle, a: Actor?)
 		part.AssemblyAngularVelocity = Vector3.zero
 		setOwner(self, nil)
 	elseif prev and prev.player == nil and not self.paused then
-		part.Anchored = false
+		unanchor(self)
 	end
 	if self.opts.onPossess and prev ~= a then
 		task.spawn(self.opts.onPossess :: any, a, prev)
@@ -257,6 +300,7 @@ local function freeze(self: Handle, cf: CFrame)
 	part.AssemblyAngularVelocity = Vector3.zero
 	part.CFrame = cf
 	self.paused = true
+	self.kickOwner = nil
 	setOwner(self, nil)
 	local trail = part:FindFirstChildOfClass("Trail")
 	if trail then
@@ -266,14 +310,18 @@ end
 
 local function release(self: Handle)
 	self.paused = false
-	self.part.Anchored = false
-	setOwner(self, nil)
+	unanchor(self)
+	serverHold(self, F.SERVER_HOLD * 0.6)
 end
 
--- move a loose ball (keeps it running) and stop it
+-- move the ball, loose, and stop it (a reset). The server simulates it for SERVER_HOLD seconds, so the player's
+-- client has the new position before it simulates the ball again (no snap back), and nobody drags it back.
 local function place(self: Handle, cf: CFrame)
 	local part = self.part
-	setOwner(self, nil)
+	if self.holder and self.holder.player then
+		self:setHolder(nil)
+	end
+	serverHold(self, F.SERVER_HOLD)
 	part.AssemblyLinearVelocity = Vector3.zero
 	part.AssemblyAngularVelocity = Vector3.zero
 	part.CFrame = cf
@@ -286,8 +334,8 @@ local function deflect(self: Handle, v: Vector3)
 		self.holder = nil
 		self.part:SetAttribute(Ball.A_HOLDER, 0)
 	end
-	part.Anchored = false
-	setOwner(self, nil)
+	unanchor(self)
+	serverHold(self, F.SERVER_HOLD)
 	part.AssemblyLinearVelocity = v
 	part.AssemblyAngularVelocity = Ball.spin(v)
 end
@@ -319,6 +367,7 @@ function BallServer.create(opts: Options): Handle
 	part:SetAttribute(Ball.A_ID, id)
 	part:SetAttribute(Ball.A_HOLDER, 0)
 	part:SetAttribute(Ball.A_OWNER, 0)
+	part:SetAttribute(Ball.A_PERSONAL, if opts.personal then opts.personal.UserId else 0)
 	CollectionService:AddTag(part, Ball.TAG)
 	local h: Handle = {
 		part = part,
@@ -332,6 +381,12 @@ function BallServer.create(opts: Options): Handle
 		kickKind = "",
 		kickId = 0,
 		ownerPlayer = nil,
+		ownerSince = 0,
+		serverUntil = 0,
+		kickOwner = nil,
+		leashSince = nil,
+		goodPos = opts.cframe.Position,
+		goodT = os.clock(),
 		noTake = {},
 		paused = false,
 		destroyed = false,
@@ -428,6 +483,9 @@ function BallServer.disable(p: Player)
 	if h.holder == b.actor then
 		h:setHolder(nil)
 	end
+	if h.kickOwner == b.actor then
+		h.kickOwner = nil
+	end
 	if h.ownerPlayer == p then
 		setOwner(h, nil)
 	end
@@ -464,6 +522,85 @@ local function canTake(h: Handle, a: Actor, now: number): boolean
 	return f == nil or f(a, now)
 end
 
+-- a client ball did something impossible (teleported, far too fast): put it back where it last was
+local function takeBack(h: Handle, why: string)
+	local part = h.part
+	-- remember it first: setOwner (in serverHold) resets goodPos to the current, bad position
+	local back = h.goodPos
+	warn(("Ball: %s (%s); the server takes the ball back"):format(why, h.ownerPlayer and h.ownerPlayer.Name or "?"))
+	if h.holder then
+		h:setHolder(nil)
+	end
+	serverHold(h, 1)
+	part.AssemblyLinearVelocity = Vector3.zero
+	part.AssemblyAngularVelocity = Vector3.zero
+	part.CFrame = CFrame.new(back)
+	h.goodPos, h.goodT = back, os.clock()
+end
+
+-- who should simulate the ball now
+local function chooseOwner(h: Handle, now: number, pos: Vector3, vel: Vector3, holder: Actor?): Player?
+	if h.part.Anchored or now < h.serverUntil then
+		return nil
+	end
+	local personal = h.opts.personal
+	if personal then
+		return personal
+	end
+	if holder then
+		return holder.player -- nil for a keeper (anchored anyway)
+	end
+	local flatSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
+	-- the kicker keeps simulating his own shot or pass until it is slow and away from him
+	local ko = h.kickOwner
+	if ko then
+		local kp = ko.player
+		local r = ko.root()
+		if
+			kp
+			and kp.Parent
+			and r
+			and now - h.kickedAt < F.KICK_KEEP_MAX
+			and not (flatSpeed < F.KICK_KEEP_SLOW and flatDist(r.Position, pos) > F.KICK_KEEP_FAR)
+		then
+			return kp
+		end
+		h.kickOwner = nil
+	end
+	local cur = h.ownerPlayer
+	if flatSpeed > F.PREOWN_MAX_SPEED or not h.opts.actors then
+		return cur -- never hand over a fast ball (everyone would see it jump)
+	end
+	-- a slow loose ball: the nearest player who could take it simulates it already, so his pickup is smooth
+	local best: Actor? = nil
+	local bestD = math.huge
+	local curD = math.huge
+	for _, a in h.opts.actors() do
+		local p = a.player
+		if not p or not p.Parent then
+			continue
+		end
+		local r = a.root()
+		if not r then
+			continue
+		end
+		local d = flatDist(r.Position, pos)
+		if p == cur then
+			curD = d
+		end
+		if d < F.PREOWN_RADIUS and d < bestD and pos.Y - r.Position.Y < 4 and canTake(h, a, now) then
+			best, bestD = a, d
+		end
+	end
+	if cur and curD < F.PREOWN_RADIUS + 3 and (best == nil or bestD > curD - 2.5) then
+		return cur
+	end
+	if now - h.ownerSince < F.OWNER_MIN_TIME then
+		return cur
+	end
+	return if best then best.player else nil
+end
+
 local function stepBall(h: Handle, dt: number, now: number)
 	local part = h.part
 	if h.destroyed or not part.Parent then
@@ -479,34 +616,65 @@ local function stepBall(h: Handle, dt: number, now: number)
 		if r then
 			part.CFrame = CFrame.new(r.Position + r.CFrame.LookVector * 1.6 + Vector3.new(0, 0.2, 0))
 		end
+		h.goodPos, h.goodT = part.Position, now
 		return
 	end
 	local pos = part.Position
 	local vel = part.AssemblyLinearVelocity
-	if vel.X ~= vel.X or vel.Y ~= vel.Y or vel.Z ~= vel.Z then
-		h:deflect(Vector3.zero)
-		vel = Vector3.zero
+	if vel.X ~= vel.X or vel.Y ~= vel.Y or vel.Z ~= vel.Z or pos.X ~= pos.X or pos.Y ~= pos.Y or pos.Z ~= pos.Z then
+		takeBack(h, "NaN")
+		return
 	end
-	-- the holder keeps it?
+	-- loose anti-cheat for a ball a client simulates: no teleports, nothing far faster than MAX_SPEED
+	if h.ownerPlayer then
+		local moved = (pos - h.goodPos).Magnitude
+		if moved > F.MAX_SPEED * 1.15 * math.min(now - h.goodT, 1) + F.TELEPORT_SLACK then
+			takeBack(h, "ball teleported")
+			return
+		elseif vel.Magnitude > F.MAX_SPEED * 1.3 then
+			takeBack(h, "ball too fast")
+			return
+		end
+		if moved > 0.01 then
+			h.goodPos, h.goodT = pos, now
+		end
+	else
+		h.goodPos, h.goodT = pos, now
+	end
+	-- the holder keeps it unless it stays far away for a while (normally his client reports a mistake first)
 	if holder then
 		local r = holder.root()
-		if not r or flatDist(r.Position, pos) > Ball.LOSE then
-			h:setHolder(nil)
-			holder = nil
+		local far = r == nil
+		if r then
+			local limit = F.LEASH
+				+ Vector3.new(r.AssemblyLinearVelocity.X, 0, r.AssemblyLinearVelocity.Z).Magnitude
+					* F.LEASH_PER_SPEED
+			far = flatDist(r.Position, pos) > limit or pos.Y - r.Position.Y > 25
+		end
+		if far then
+			h.leashSince = h.leashSince or now
+			if r == nil or now - (h.leashSince :: number) > F.LEASH_TIME then
+				h:setHolder(nil)
+				holder = nil
+			end
+		else
+			h.leashSince = nil
 		end
 	end
 	local personal = h.opts.personal
-	-- pickups and interceptions
+	-- pickups (fallback for the client's claim) and interceptions of a really heavy touch
 	if personal then
 		local a = h.opts.personalActor
 		if a and not holder then
 			local r = a.root()
-			if r and flatDist(r.Position, pos) < Ball.PICKUP and pos.Y - r.Position.Y < 2.5 and canTake(h, a, now) then
+			if r and flatDist(r.Position, pos) < F.PICKUP and pos.Y - r.Position.Y < 2.5 and canTake(h, a, now) then
 				h:setHolder(a)
 				holder = a
 			end
 		end
 	elseif h.opts.actors then
+		local hr = if holder then holder.root() else nil
+		local hd = if hr then flatDist(hr.Position, pos) else math.huge
 		local best: Actor? = nil
 		local bestD = math.huge
 		for _, a in h.opts.actors() do
@@ -518,25 +686,22 @@ local function stepBall(h: Handle, dt: number, now: number)
 				continue
 			end
 			local d = flatDist(r.Position, pos)
-			local height = pos.Y - r.Position.Y
-			if height > 2.5 then
+			if pos.Y - r.Position.Y > 2.5 then
 				continue
 			end
 			if holder then
-				-- intercept a heavy touch: closer to the ball than the holder, and an opponent
 				if
-					d < Ball.STEAL
+					d < F.STEAL_RANGE
+					and hd > F.STEAL_LOOSE
+					and d < hd - 0.4
+					and d < bestD
 					and holder.team ~= a.team
-					and now - h.holdSince > Ball.STEAL_GRACE
+					and now - h.holdSince > F.STEAL_GRACE
 					and canTake(h, a, now)
 				then
-					local hr = holder.root()
-					local hd = if hr then flatDist(hr.Position, pos) else math.huge
-					if d < hd - 0.4 and d < bestD then
-						best, bestD = a, d
-					end
+					best, bestD = a, d
 				end
-			elseif d < Ball.PICKUP and d < bestD and canTake(h, a, now) then
+			elseif d < F.PICKUP and d < bestD and canTake(h, a, now) then
 				best, bestD = a, d
 			end
 		end
@@ -549,27 +714,16 @@ local function stepBall(h: Handle, dt: number, now: number)
 		end
 	end
 	-- who simulates it
-	local owner: Player? = nil
-	if personal then
-		owner = personal
-	elseif holder and holder.player then
-		owner = holder.player
-	elseif h.lastKicker and h.lastKicker.player and now - h.kickedAt < Ball.KEEP_AFTER_KICK then
-		owner = if h.ownerPlayer == h.lastKicker.player then h.ownerPlayer else nil
-	end
-	setOwner(h, owner)
-	-- speed check
-	local speed = vel.Magnitude
-	if speed > Ball.MAX_SPEED then
-		setOwner(h, nil)
-		part.AssemblyLinearVelocity = vel.Unit * Ball.MAX_SPEED
-		vel = part.AssemblyLinearVelocity
-	end
-	-- the server simulates a loose ball: rolling resistance and matching spin on the ground
-	if h.ownerPlayer == nil then
+	setOwner(h, chooseOwner(h, now, pos, vel, holder))
+	-- the server simulates it: speed limit, rolling resistance and matching spin on the ground
+	if h.ownerPlayer == nil and not part.Anchored then
+		if vel.Magnitude > F.MAX_SPEED then
+			vel = vel.Unit * F.MAX_SPEED
+			part.AssemblyLinearVelocity = vel
+		end
 		local flatV = Vector3.new(vel.X, 0, vel.Z)
 		if math.abs(vel.Y) < 3 and flatV.Magnitude > 0.05 then
-			local nv = Ball.damp(vel, dt, Ball.ROLL_DAMP)
+			local nv = Ball.damp(vel, dt, F.ROLL_DAMP)
 			part.AssemblyLinearVelocity = nv
 			part.AssemblyAngularVelocity = Ball.spin(nv)
 		end
@@ -641,21 +795,29 @@ local function onKick(p: Player, kind: any, dirAny: any, powerAny: any, loftAny:
 		return
 	end
 	local now = os.clock()
-	if now - b.lastKick < Ball.KICK_GAP - 0.08 then
+	if now - b.lastKick < F.KICK_GAP - 0.08 then
 		return
 	end
 	local h = b.handle
 	local me = b.actor
 	local r = me.root()
-	if not r or h.paused or h.destroyed then
+	if not r or h.paused or h.destroyed or h.part.Anchored then
 		return
 	end
-	local pos = h.part.Position
-	if h.holder ~= me then
-		local d = flatDist(r.Position, pos)
+	local part = h.part
+	local pos = part.Position
+	local d = flatDist(r.Position, pos)
+	if h.holder == me then
+		-- the ball must be at your feet (no kicking it through a hurdle from the other side)
+		if d > F.HOLD_KICK_RANGE + 3 then
+			return
+		end
+	else
 		local loose = h.holder == nil
 		local mine = h.opts.personal == p
-		if not (loose and (mine or canTake(h, me, now)) and d < Ball.KICK_RANGE + 1.5 and pos.Y - r.Position.Y < 4) then
+		local v = part.AssemblyLinearVelocity
+		local slack = 2 + Vector3.new(v.X, 0, v.Z).Magnitude * 0.1
+		if not (loose and (mine or canTake(h, me, now)) and d < F.KICK_RANGE + slack and pos.Y - r.Position.Y < 4) then
 			return
 		end
 	end
@@ -668,14 +830,13 @@ local function onKick(p: Player, kind: any, dirAny: any, powerAny: any, loftAny:
 	h.kickedAt = now
 	h.kickKind = kind
 	h.kickId += 1
-	if not clientSim then
-		-- the server simulates this ball: it applies the kick (the client could not)
-		local part = h.part
-		local start = r.Position + dir * Ball.FEET
-		local y = math.max(pos.Y, r.Position.Y - 1.5)
-		if flatDist(pos, start) > 1.5 then
-			part.CFrame = CFrame.new(Vector3.new(start.X, y, start.Z))
-		end
+	if clientSim then
+		-- the kicker's client already applied it; it keeps simulating its own kick (smooth for him, no hand-off)
+		h.kickOwner = me
+	else
+		-- the server (or someone else's client) simulates this ball: the server applies the kick and keeps it
+		-- for a moment, so nobody resumes from an old copy without the kick
+		serverHold(h, F.SERVER_HOLD)
 		part.AssemblyLinearVelocity = v
 		part.AssemblyAngularVelocity = Ball.spin(v)
 	end
@@ -685,13 +846,53 @@ local function onKick(p: Player, kind: any, dirAny: any, powerAny: any, loftAny:
 	end
 end
 
+-- the client says the loose ball is at its feet (its own copy, so no lag); accepted with a lag margin
+local function onClaim(p: Player)
+	local b = bound[p]
+	if not b then
+		return
+	end
+	local h = b.handle
+	local me = b.actor
+	local r = me.root()
+	if not r or h.holder ~= nil or h.paused or h.destroyed or h.part.Anchored then
+		return
+	end
+	local personal = h.opts.personal
+	if personal and personal ~= p then
+		return
+	end
+	local now = os.clock()
+	if not canTake(h, me, now) then
+		return
+	end
+	local part = h.part
+	local pos = part.Position
+	local bv = part.AssemblyLinearVelocity
+	local rv = r.AssemblyLinearVelocity
+	local speeds = Vector3.new(bv.X, 0, bv.Z).Magnitude + Vector3.new(rv.X, 0, rv.Z).Magnitude
+	local tolerance = math.min(F.PICKUP + F.CLAIM_SLACK + speeds * F.CLAIM_PER_SPEED, F.CLAIM_MAX)
+	if flatDist(r.Position, pos) > tolerance or pos.Y - r.Position.Y > 4 then
+		return
+	end
+	h:setHolder(me)
+end
+
+-- the holder's client lost the ball by a clear mistake (it got stuck, or flew off)
+local function onLost(p: Player)
+	local b = bound[p]
+	if b and b.handle.holder == b.actor then
+		b.handle:setHolder(nil)
+	end
+end
+
 local function onTackle(p: Player)
 	local b = bound[p]
 	if not b then
 		return
 	end
 	local now = os.clock()
-	if now - b.lastTackle < Ball.TACKLE_COOLDOWN - 0.2 then
+	if now - b.lastTackle < F.TACKLE_COOLDOWN - 0.2 then
 		return
 	end
 	local stun = p:GetAttribute(Ball.P_STUN)
@@ -699,7 +900,7 @@ local function onTackle(p: Player)
 		return
 	end
 	b.lastTackle = now
-	b.tackleUntil = now + Ball.TACKLE_WINDOW
+	b.tackleUntil = now + F.TACKLE_WINDOW
 end
 
 -- ── loop ──────────────────────────────────────────────────────────────────
@@ -712,17 +913,32 @@ function BallServer.Start()
 	BallServer.setupGroups()
 	eventRemote = Remotes.event(Ball.EVENT_REMOTE)
 	local input = Remotes.event(Ball.INPUT_REMOTE)
-	local last: { [Player]: number } = {}
+	-- per player and per action: a claim right before a kick must not swallow the kick
+	local GAPS: { [string]: number } = { kick = 0.08, tackle = 0.08, claim = 0.1, lost = 0.1 }
+	local last: { [Player]: { [string]: number } } = {}
 	input.OnServerEvent:Connect(function(p: Player, action: any, a1: any, a2: any, a3: any, a4: any)
-		local now = os.clock()
-		if now - (last[p] or 0) < 0.08 then
+		local gap = if type(action) == "string" then GAPS[action] else nil
+		if not gap then
 			return
 		end
-		last[p] = now
+		local now = os.clock()
+		local mine = last[p]
+		if not mine then
+			mine = {}
+			last[p] = mine
+		end
+		if now - (mine[action] or 0) < gap then
+			return
+		end
+		mine[action] = now
 		if action == "kick" then
 			onKick(p, a1, a2, a3, a4)
 		elseif action == "tackle" then
 			onTackle(p)
+		elseif action == "claim" then
+			onClaim(p)
+		elseif action == "lost" then
+			onLost(p)
 		end
 	end)
 	Players.PlayerRemoving:Connect(function(p)

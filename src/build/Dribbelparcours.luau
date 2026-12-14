@@ -1,7 +1,7 @@
 --!strict
 -- Dribbelparcours on pitch 3 (edit-time scenery; layout in ReplicatedStorage.Shared.DribbelCourse, runtime in
 -- src/server/Dribbel and src/server/Modes/Dribbelparcours.luau). Four identical lanes side by side, each with a
--- start pad (ProximityPrompt "Oefenen" for free practice), a cone slalom, gates, a zig-zag between low boards, a
+-- start pad (ProximityPrompt "Oefenen" for free practice), a cone slalom, gates, a zig-zag between boards, a
 -- plank over the ice, hurdles to chip the ball over and a goal to finish in; plus the leaderboard beside the
 -- start. Cones, gate posts, boards, hurdles and the backstop only stop the ball (collision group SvcBalAlleen),
 -- people walk straight through them.
@@ -120,13 +120,12 @@ local function post(parent: Instance, frame: CFrame, x: number, z: number, h: nu
 	return p
 end
 
-local function board(parent: Instance, frame: CFrame, x1: number, z1: number, x2: number, z2: number, h: number)
-	local dx, dz = x2 - x1, z2 - z1
-	local len = math.sqrt(dx * dx + dz * dz)
-	local cf = frame * CFrame.new((x1 + x2) / 2, h / 2, (z1 + z2) / 2) * CFrame.Angles(0, -math.atan2(dz, dx), 0)
-	local b = part(parent, "Board", Vector3.new(len + 0.3, h, 0.4), cf, YELLOW)
-	ballOnly(b)
-	return b
+local function board(parent: Instance, frame: CFrame, a: Vector2, b: Vector2, h: number, t: number)
+	local d = b - a
+	local cf = frame * CFrame.new((a.X + b.X) / 2, h / 2, (a.Y + b.Y) / 2) * CFrame.Angles(0, -math.atan2(d.Y, d.X), 0)
+	local bd = part(parent, "Board", Vector3.new(d.Magnitude, h, t), cf, YELLOW)
+	ballOnly(bd)
+	return bd
 end
 
 local function buildLane(model: Model, courseFrame: CFrame, lane: number)
@@ -188,17 +187,21 @@ local function buildLane(model: Model, courseFrame: CFrame, lane: number)
 		strip(folder, f, g.x, g.z - g.half, g.x, g.z + g.half, 0.3, YELLOW)
 	end
 
-	-- zig-zag between low boards
+	-- zig-zag between boards: mitred at the corners (Course.zigBoards), with a round post on every joint so the
+	-- ball never catches on a board end
 	local Z = Course.ZIG
-	for i = 1, #Z - 1 do
-		local a, b = Z[i], Z[i + 1]
-		local d = (b - a).Unit
-		local n = Vector2.new(-d.Y, d.X) * Course.ZIG_HALF
-		for _, s in { -1, 1 } do
-			local p1, p2 = a + n * s, b + n * s
-			board(folder, f, p1.X, p1.Y, p2.X, p2.Y, 1.0)
+	local bh, bt = Course.ZIG_BOARD_H, Course.ZIG_BOARD_T
+	for _, s in { -1, 1 } do
+		local pts = Course.zigBoards(s)
+		for i = 1, #pts - 1 do
+			board(folder, f, pts[i], pts[i + 1], bh, bt)
 		end
-		strip(folder, f, a.X, a.Y, b.X, b.Y, 0.25, YELLOW)
+		for i = 2, #pts - 1 do
+			ballOnly(cyl(folder, "BoardJoint", bh, bt + 0.05, f * CFrame.new(pts[i].X, bh / 2, pts[i].Y), YELLOW))
+		end
+	end
+	for i = 1, #Z - 1 do
+		strip(folder, f, Z[i].X, Z[i].Y, Z[i + 1].X, Z[i + 1].Y, 0.25, YELLOW)
 	end
 
 	-- plank over the ice
@@ -206,7 +209,7 @@ local function buildLane(model: Model, courseFrame: CFrame, lane: number)
 	local ice = part(
 		folder,
 		"Ice",
-		Vector3.new(P.rampOut - P.rampIn + 4, 0.2, Course.ICE_HALF * 2),
+		Vector3.new(P.rampOut - P.rampIn, 0.2, Course.ICE_HALF * 2),
 		f * CFrame.new((P.rampIn + P.rampOut) / 2, 0.1, 0),
 		ICE,
 		Enum.Material.Ice
