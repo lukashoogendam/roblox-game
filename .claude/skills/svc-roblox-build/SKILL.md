@@ -14,14 +14,25 @@ description: House rules for building in this Roblox club-map project — rebuil
 ## Rebuild the map (Studio must be in Edit mode, ~16 s)
 Run with `mcp__roblox-studio__run_code`:
 ```lua
+-- Studio caches required modules: clone Build, and swap fresh clones of the Shared modules in for the build
+-- (builders require ReplicatedStorage.Shared.*), then put the Rojo-tracked originals back.
 local src = game.ServerStorage.Build
 local tmp = src:Clone(); tmp.Name = "BuildTmp"; tmp.Parent = game.ServerStorage
+local shared = game.ReplicatedStorage.Shared
+local park = Instance.new("Folder"); park.Name = "SharedOriginals"; park.Parent = game.ServerStorage
+local swapped = {}
+for _, m in shared:GetChildren() do
+	local copy = m:Clone(); m.Parent = park; copy.Parent = shared
+	table.insert(swapped, { m, copy })
+end
 local ok, res = pcall(function()
 	return require(tmp.MapBuilder).Build(require(tmp.ClubData), { bag = require(tmp.BagData), personal = require(tmp.Personal) })
 end)
-tmp:Destroy()
+for _, pair in swapped do pair[2]:Destroy(); pair[1].Parent = shared end
+park:Destroy(); tmp:Destroy()
 print(ok and string.sub(res, 1, 300) or ("ERROR: " .. tostring(res)))
 ```
+The call takes ~20 s and can drop the MCP connection; if it errors, wait and check that `ServerStorage.BuildTmp` and `SharedOriginals` are gone and `Shared` has no duplicates.
 
 ## Game modes
 Drop a module in `src/server/Modes/`; it auto-registers. Contract and `ctx` API are in the header of `src/server/Modes/init.luau`. Set the player attribute `ModePauseExtras` on participants to pause presents/obby/vehicles. Coins: `Economy.add/get/spend`. All text Dutch and kid-friendly; UI in SVC red #C8102E, white, dark navy, rounded corners, tweens.
