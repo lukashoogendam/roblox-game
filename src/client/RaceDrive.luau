@@ -1,8 +1,10 @@
 --!strict
 -- Drives the local player's race car (the server gives this client network ownership at GO). Arcade raycast car:
 --   * four suspension rays -> spring/damper forces, summed with their torques into one VectorForce + Torque
---   * drive, brake, sideways grip and a yaw-rate steering controller in the plane of the road
---   * handbrake drift with a boost after it, nitro that fills from drifting and slipstream
+--   * drive, brake, sideways grip and a yaw-rate steering controller in the plane of the road; the wheel ramps
+--     towards the input (no instant full lock), turns less the faster you go, and straightens the car's nose
+--     towards where it is going when you let go (RaceConfig.Car steering block)
+--   * handbrake drift (hold it, a tap only brakes) with a boost after it, nitro that fills from drifting and slipstream
 --   * off the road (not RaceTrack.Surface, or grass/snow) the top speed drops hard
 --   * auto recover when flipped or stuck; R / button resets to the last checkpoint
 --   * chase camera with speed FOV
@@ -81,6 +83,8 @@ local boostAmount = 0
 local flipTime = 0
 local stuckTime = 0
 local wrongTime = 0
+local handbrakeHeld = 0 -- seconds the handbrake has been held with enough steering (drift needs C.driftHold)
+local roadFeel = 1 -- share of the wheels on the road, slowed down when leaving it (offroadGrace)
 local lastReset = 0
 local cameraTaken = false
 local camYaw: Vector3? = nil
@@ -256,6 +260,7 @@ local function physics(dt: number)
 	end
 	if not active or not root or not car then
 		S.speed, S.boosting, S.drifting, S.wrongWay = 0, false, false, false
+		roadFeel = 1
 		if attr("RaceKind") == nil then
 			S.nitro = 0
 		end
@@ -337,11 +342,18 @@ local function physics(dt: number)
 		end
 	end
 
+	-- the wheel follows the input at a limited rate: turning in takes C.steerIn (a tap is a small correction, not
+	-- full lock), centring and counter-steering use the quicker C.steerOut until the wheel passes the middle
 	local steerTarget = input.steer
 	local rate = if math.abs(steerTarget) > math.abs(S.steer) and steerTarget * S.steer >= 0
 		then C.steerIn
 		else C.steerOut
 	S.steer = approach(S.steer, steerTarget, rate * dt)
+	if input.handbrake and math.abs(S.steer) >= C.driftSteer then
+		handbrakeHeld += dt
+	elseif not input.handbrake then
+		handbrakeHeld = 0
+	end
 
 	local speed = 0
 	if grounded > 0 then
@@ -354,7 +366,15 @@ local function physics(dt: number)
 		local vR = vel:Dot(right)
 		speed = vF
 		local gf = grounded / 4
-		local roadShare = road / grounded
+		-- back on the road counts at once; leaving it fades in over offroadGrace, so clipping the verge or
+		-- a 1-2 m excursion costs little while cutting across the grass is still slow
+		local rawRoad = road / grounded
+		if rawRoad >= roadFeel then
+			roadFeel = rawRoad
+		else
+			roadFeel = math.max(rawRoad, roadFeel - dt / math.max(C.offroadGrace, 0.05))
+		end
+		local roadShare = roadFeel
 		S.offroad = roadShare < 0.5
 
 		-- nitro and boosts
@@ -399,9 +419,13 @@ local function physics(dt: number)
 		-- drift: handbrake at speed while steering; keeps going while the car still slides
 		local slipAngle = math.atan2(math.abs(vR), math.max(math.abs(vF), 1))
 		local wasDrifting = S.drifting
+		-- a drift starts only after holding the handbrake (with real steering) for C.driftHold: a quick tap brakes
 		local drifting = input.handbrake
 			and math.abs(vF) > C.driftMinSpeed
-			and (math.abs(S.steer) > 0.15 or (wasDrifting and slipAngle > math.rad(6)))
+			and (
+				(handbrakeHeld >= C.driftHold and math.abs(S.steer) >= C.driftSteer)
+				or (wasDrifting and slipAngle > math.rad(6))
+			)
 		if input.handbrake and not drifting then
 			a -= math.sign(vF) * math.min(math.abs(vF) / math.max(dt, 1e-3), 40)
 		end
@@ -420,7 +444,7 @@ local function physics(dt: number)
 		S.drifting = drifting
 
 		-- slipstream: right behind another car
-		S.slipstream = vF > 60 and slipstreamFrom(root, fwd)
+		S.slipstream = vF > C.slipstreamMin and slipstreamFrom(root, fwd)
 		if S.slipstream then
 			S.nitro = math.min(1, S.nitro + C.nitroFromSlipstream * dt)
 		end
@@ -435,12 +459,17 @@ local function physics(dt: number)
 		F += fLat
 		T += (-n * 0.9):Cross(fLat) * 0.6 + (-n * 0.6):Cross(fDrive) * 0.4
 
-		-- steering: chase a yaw rate that is tight at low speed and calmer at high speed
+		-- steering: chase a yaw rate that is tight at low speed and calmer at mid and high speed
 		local absV = math.abs(vF)
-		local highShare = math.clamp((absV - 60) / math.max(C.topSpeed - 60, 1), 0, 1)
+		local highShare = math.clamp((absV - C.highSpeedFrom) / math.max(C.topSpeed - C.highSpeedFrom, 1), 0, 1)
 		local yawMax = math.min(absV / C.turnRadius, C.maxYaw) * (1 - (1 - C.highSpeedYaw) * highShare)
 		local dir = if vF >= -1 then 1 else -1
 		local targetYaw = -S.steer * yawMax * dir * (if drifting then C.driftYawBoost else 1)
+		-- no steering: the nose gently turns to where the car is going (straightens a slide, no lane assist)
+		if math.abs(input.steer) < 0.05 and not drifting and absV > 8 then
+			local slip = math.atan2(vR, math.max(absV, 10))
+			targetYaw -= math.clamp(slip, -0.5, 0.5) * C.autoStraighten * dir
+		end
 		local curYaw = ang:Dot(n)
 		T += n * Iy * (targetYaw - curYaw) * C.yawResponse * gf
 

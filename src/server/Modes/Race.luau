@@ -1,8 +1,9 @@
 --!strict
--- Game mode "Race door Wassenaar": every participant gets a race car on the start grid of the real-roads track
--- (Workspace.ClubMap.RaceTrack), 3-2-1-GO with traffic lights, then laps over the checkpoints. Live positions on
--- the HUD; after the first finisher the others get RaceConfig.AFTER_FIRST seconds. Coins by place (100/70/50/30,
--- then a little for finishing or taking part); alone it is a time trial. All-time best times go on the board.
+-- Game mode "Clubronde": every participant gets a race car on the start grid on the Van Brienenlaan
+-- (Workspace.ClubMap.RaceTrack), 3-2-1-GO with traffic lights, then the laps of the closed circuit around and
+-- through the SVC '08 club (Laps from the track data, 1 by default; start/finish at CP001). Live positions on the
+-- HUD; after the first finisher the others get RaceConfig.AFTER_FIRST seconds. Coins by place (100/70/50/30, then a little for finishing or taking part); alone
+-- it is a time trial. All-time best race times (and the fastest lap, with more than one lap) go on the board.
 -- The race engine (cars, checkpoints, ranking) is Server.Race.Session, shared with the free practice pad.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -14,12 +15,12 @@ local MEDALS = { "🥇", "🥈", "🥉" }
 
 local Mode = {}
 Mode.id = "race"
-Mode.name = "Race door Wassenaar"
-Mode.description = "Scheur in je raceauto over de echte wegen en de snelweg. Wie wint?"
+Mode.name = "Clubronde"
+Mode.description = "Race een rondje om de club, over de echte straatjes. Volg de gouden poortjes! Wie is het snelst?"
 Mode.icon = "🏎️"
 Mode.minPlayers = 1
 Mode.maxPlayers = 8
-Mode.maxDuration = 480
+Mode.maxDuration = 540
 Mode.order = 25
 
 local session: any = nil
@@ -34,9 +35,8 @@ function Mode.start(ctx: any)
 	local solo = #ctx.participants == 1
 	local records: { [Player]: boolean } = {}
 	local coins: { [Player]: number } = {}
-	-- race time: about two and a half times a fast lap, within what the mode allows
-	local fastLap = if track.length > 0 then track.length / 150 else 90
-	local timeLimit = math.clamp(fastLap * track.laps * 2.2 + 30, 90, 420)
+	-- race time: comfortably more than the laps take at an average pace, within what the mode allows
+	local timeLimit = Race.timeLimit(track, track.laps, 120, Mode.maxDuration - 60)
 
 	local s = Race.newSession({
 		players = table.clone(ctx.participants),
@@ -54,7 +54,7 @@ function Mode.start(ctx: any)
 				ctx.announce(string.format("🏁 %s wint de race in %s!", r.name, RaceConfig.time(seconds)))
 			end
 			task.spawn(function()
-				if Race.submitTime(p, seconds) then
+				if Race.submitTime(p, seconds, r.bestLap) then
 					records[p] = true
 					if ctx.active() then
 						ctx.award(p, RaceConfig.RECORD_BONUS)
@@ -72,10 +72,10 @@ function Mode.start(ctx: any)
 	end)
 	ctx.announce(
 		string.format(
-			"🏎️ Race door Wassenaar: %s, %d %s. Op je plaatsen!",
+			"🏎️ %s: %d %s om en door de club. Op je plaatsen!",
 			track.name,
 			s.seq.laps,
-			if s.seq.laps == 1 then "ronde" else "rondes"
+			if s.seq.laps == 1 then "rondje" else "rondjes"
 		)
 	)
 	ctx.setStatus("Op je plaatsen... 🚦")
@@ -93,10 +93,11 @@ function Mode.start(ctx: any)
 			table.insert(
 				lines,
 				string.format(
-					"%s %s  %s  (+%d)%s",
+					"%s %s  %s%s  (+%d)%s",
 					medal,
 					e.name,
 					RaceConfig.time(e.finish),
+					if e.bestLap and s.seq.laps > 1 then ("  ⚡ " .. RaceConfig.time(e.bestLap)) else "",
 					coins[p] or 0,
 					if records[p] then "  🏆 record!" else ""
 				)

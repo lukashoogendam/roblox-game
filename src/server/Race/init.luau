@@ -1,8 +1,10 @@
 --!strict
--- Race door Wassenaar: the shared race service behind the Modes race (Modes/Race.luau) and free practice.
+-- Clubronde (one lap around and through the SVC '08 club; the lap count comes from the track data): the shared
+-- race service behind the Modes race (Modes/Race.luau) and free practice.
 --   * keeps the track (Workspace.ClubMap.RaceTrack, see Shared.RaceConfig) loaded and published to the clients
 --   * routes the racers' requests (reset, leave, livery) to their running Session
---   * the "Racen" pad by the club car park: a solo time trial any time, with the same cars and code
+--   * the "Racen" pad by the club car park: a solo time trial any time, with the same cars and code (the
+--     same lap count as a race, so practice times count on the same records board)
 --   * the all-time records board beside the grid (Race/Leaderboard)
 --
 -- API (server):
@@ -10,7 +12,8 @@
 --   Race.newSession(opts)        -> Session       a Session that receives its racers' requests
 --   Race.endSession(session)                      destroy it and forget it (safe to call more than once)
 --   Race.stopPractice()                           end every practice run (a Modes race is starting)
---   Race.submitTime(player, s)   -> boolean       record a finish on the board; true = personal best (yields)
+--   Race.submitTime(player, s, lap?) -> boolean   record a finish (and its best lap) on the board; true = personal
+--                                                  best race time (yields)
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -24,8 +27,10 @@ local Track = require(script.Track)
 
 local Race = {}
 
-local PAD_POS = Vector3.new(-302, 0, -118) -- open asphalt in the club car park, by the clubhouse forecourt
-local PRACTICE_LIMIT = 300 -- seconds of racing per practice run
+-- On the paved service road from the car park to the pitches, east of the clubhouse: local (-44, 80.5) m, about
+-- 55 m off the circuit and well clear of the side-road barriers (the nearest closes the car-park entrance off Van
+-- Brienenlaan). World X = x*3, Z = -y*3.
+local PAD_POS = Vector3.new(-132, 0, -241.5)
 
 local current: Track.Track? = nil
 local currentModel: Instance? = nil
@@ -51,7 +56,15 @@ local function refreshTrack()
 	currentModel = model
 	Track.publish(t)
 	if t then
-		Leaderboard.place(t.name, t.grid[1], t.cps[1], t.sizes[1].X)
+		Leaderboard.place(
+			t.name,
+			Leaderboard.key(t.name, t.laps, t.length),
+			t.laps,
+			t.grid[1],
+			t.cps[1],
+			t.sizes[1].X,
+			t.board
+		)
 	else
 		Leaderboard.remove()
 	end
@@ -86,12 +99,22 @@ function Race.endSession(s: Session.Session)
 	end
 end
 
-function Race.submitTime(p: Player, seconds: number): boolean
+function Race.submitTime(p: Player, seconds: number, bestLap: number?): boolean
 	local t = current
 	if not t then
 		return false
 	end
-	return Leaderboard.submit(p, t.name, seconds)
+	local key = Leaderboard.key(t.name, t.laps, t.length)
+	if bestLap and bestLap > 0 and t.laps > 1 then
+		Leaderboard.submitLap(p, key, bestLap)
+	end
+	return Leaderboard.submit(p, key, seconds)
+end
+
+-- seconds of racing allowed for `laps` laps: generous at RaceConfig.PACE, within [lo, hi]
+function Race.timeLimit(t: Track.Track, laps: number, lo: number, hi: number): number
+	local lap = if t.length > 0 then t.length / RaceConfig.PACE else 90
+	return math.clamp(lap * laps * 1.8 + 45, lo, hi)
 end
 
 -- ── free practice ──────────────────────────────────────────────────────────
@@ -156,11 +179,18 @@ local function startPractice(p: Player)
 		players = { p },
 		kind = "practice",
 		slots = { [p] = slot },
-		timeLimit = PRACTICE_LIMIT,
+		timeLimit = Race.timeLimit(t, t.laps, 180, 600),
 		afterFirst = 0,
 	})
 	practicing[p] = s
-	tell(p, "Vrij trainen! Rij een zo snel mogelijke tijd. 🏎️")
+	tell(
+		p,
+		string.format(
+			"Vrij trainen! Rij %d %s om de club, zo snel als je kunt. 🏎️",
+			s.seq.laps,
+			if s.seq.laps == 1 then "rondje" else "rondjes"
+		)
+	)
 	task.spawn(function()
 		-- a game mode starting for this player ends the practice run
 		local watcher = task.spawn(function()
@@ -177,11 +207,11 @@ local function startPractice(p: Player)
 		if ok and s.alive and r and r.finish and p.Parent == Players then
 			local secs = r.finish :: number
 			local track = current
-			local before = track and Leaderboard.best(p, track.name)
-			local record = Race.submitTime(p, secs)
+			local before = track and Leaderboard.best(p, Leaderboard.key(track.name, track.laps, track.length))
+			local record = Race.submitTime(p, secs, r.bestLap)
 			event:FireClient(p, "results", {
 				time = secs,
-				best = r.bestLap,
+				best = if track and track.laps > 1 then r.bestLap else nil, -- 1 lap: the lap is the race time
 				record = record,
 				previous = before,
 			})
@@ -267,7 +297,7 @@ local function buildPad()
 	pd.Parent = label
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = "Racen"
-	prompt.ObjectText = "Race door Wassenaar (vrij trainen)"
+	prompt.ObjectText = "Clubronde (vrij trainen)"
 	prompt.HoldDuration = 0
 	prompt.MaxActivationDistance = 12
 	prompt.RequiresLineOfSight = false

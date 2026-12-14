@@ -3,6 +3,10 @@
 -- best lap, speedometer in km/h, nitro bar, a minimap drawn from the checkpoints with a dot per car, the
 -- traffic-light countdown (3-2-1-GO) with a livery picker before it, wrong-way / missed-checkpoint / off-road
 -- warnings, lap and finish banners, and the practice result card. SVC red / white / navy, rounded, tweened.
+-- Route guidance (only this racer sees it): an arrow at the top of the screen pointing at the next gate, the next
+-- gate itself as a soft glowing arch with floor chevrons in front of it (local parts in Workspace.RaceLocal,
+-- CanQuery off so no raycast sees them), and a gold dot on the minimap. With one lap the lap counter shows the
+-- gates ("Poort 4/27") instead of "Ronde 1/1".
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -49,6 +53,13 @@ local stopButton: TextButton
 local hint: TextLabel
 local resultCard: Frame
 local resultText: TextLabel
+local guideFrame: Frame
+local guideArrow: Frame
+local mapNext: Frame
+local guideModel: Model? = nil
+local guideParts: { BasePart } = {}
+local guideFloor: { BasePart } = {}
+local guideKey = ""
 
 local request: RemoteEvent? = nil
 local mapKey = ""
@@ -57,6 +68,7 @@ local lastCount = -1
 local missedUntil = 0
 local bannerToken = 0
 local finishShown = false
+local G = RaceConfig.Guide
 
 local function new(className: string, props: { [string]: any }, parent: Instance?): any
 	local inst = Instance.new(className)
@@ -197,7 +209,7 @@ local function build()
 	-- warnings (wrong way / missed / off-road)
 	warnLabel = label(gui, {
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 120),
+		Position = UDim2.new(0.5, 0, 0, 132),
 		Size = UDim2.fromOffset(460, 56),
 		BackgroundColor3 = COL.red,
 		BackgroundTransparency = 0,
@@ -210,7 +222,7 @@ local function build()
 
 	deadlineLabel = label(gui, {
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 64),
+		Position = UDim2.new(0.5, 0, 0, 82),
 		Size = UDim2.fromOffset(320, 40),
 		BackgroundColor3 = COL.gold,
 		BackgroundTransparency = 0,
@@ -311,6 +323,15 @@ local function build()
 	corner(mapFrame, 20)
 	stroke(mapFrame, COL.white, 2)
 	mapLines = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, mapFrame)
+	mapNext = new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Size = UDim2.fromOffset(14, 14),
+		BackgroundColor3 = COL.gold,
+		ZIndex = 3,
+		Visible = false,
+	}, mapFrame)
+	corner(mapNext, 7)
+	stroke(mapNext, COL.navy, 2)
 
 	stopButton = new("TextButton", {
 		Position = UDim2.fromOffset(16, 230),
@@ -338,6 +359,39 @@ local function build()
 		TextStrokeTransparency = 0.4,
 		Text = "",
 	})
+
+	-- route arrow (top centre): turns to point at the next gate, seen from the camera
+	guideFrame = new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 6),
+		Size = UDim2.fromOffset(66, 66),
+		BackgroundColor3 = COL.navy,
+		BackgroundTransparency = 0.1,
+		Visible = false,
+	}, gui)
+	corner(guideFrame, 33)
+	stroke(guideFrame, COL.gold, 3)
+	guideArrow = new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(64, 64),
+		BackgroundTransparency = 1,
+	}, guideFrame)
+	local function arrowBar(x0: number, y0: number, x1: number, y1: number, width: number)
+		local dx, dy = x1 - x0, y1 - y0
+		local b = new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset((x0 + x1) / 2, (y0 + y1) / 2),
+			Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + width, width),
+			Rotation = math.deg(math.atan2(dy, dx)),
+			BackgroundColor3 = COL.gold,
+			BorderSizePixel = 0,
+		}, guideArrow)
+		corner(b, math.ceil(width / 2))
+	end
+	arrowBar(32, 16, 32, 52, 9) -- stem
+	arrowBar(16, 30, 32, 13, 9) -- head, left half
+	arrowBar(48, 30, 32, 13, 9) -- head, right half
 
 	resultCard = new("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -496,6 +550,173 @@ local function updateDots()
 	end
 end
 
+-- ── route guidance ────────────────────────────────────────────────────────
+
+local function clearGuide()
+	if guideModel then
+		guideModel:Destroy()
+		guideModel = nil
+	end
+	table.clear(guideParts)
+	table.clear(guideFloor)
+	guideKey = ""
+end
+
+-- the road height at a spot (the track Surface is persistent, so it is loaded on every client)
+local function groundAt(pos: Vector3): number?
+	local map = Workspace:FindFirstChild("ClubMap")
+	local track = (map and map:FindFirstChild("RaceTrack")) or Workspace:FindFirstChild("RaceTrack")
+	local surface = track and track:FindFirstChild("Surface")
+	if not surface then
+		return nil
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { surface }
+	local hit = Workspace:Raycast(Vector3.new(pos.X, pos.Y + 30, pos.Z), Vector3.new(0, -90, 0), params)
+	return if hit then hit.Position.Y else nil
+end
+
+local function guidePart(size: Vector3, cf: CFrame, color: Color3): Part
+	local p = Instance.new("Part")
+	p.Name = "Glow"
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = false
+	p.Material = Enum.Material.Neon
+	p.Color = color
+	p.Size = size
+	p.CFrame = cf
+	p.Transparency = G.archTransparency
+	p.Parent = guideModel
+	return p
+end
+
+-- the next gate as a soft glowing arch over the road, with chevrons on the road in front of it
+local function buildGuide(pt: RaceConfig.Point, finish: boolean)
+	clearGuide()
+	local model = Instance.new("Model")
+	model.Name = "RaceGuide"
+	guideModel = model
+	local look = Vector3.new(pt.look.X, 0, pt.look.Z)
+	look = if look.Magnitude > 0.1 then look.Unit else Vector3.new(0, 0, -1)
+	local ground = groundAt(pt.pos) or (pt.pos.Y - 15)
+	local foot = Vector3.new(pt.pos.X, ground, pt.pos.Z)
+	local base = CFrame.lookAt(foot, foot + look)
+	local color = if finish then G.finishColor else G.archColor
+	local half = pt.road / 2 + 3
+	local h = G.archHeight
+	for _, side in { -1, 1 } do
+		table.insert(guideParts, guidePart(Vector3.new(0.8, h, 0.8), base * CFrame.new(side * half, h / 2, 0), color))
+	end
+	table.insert(guideParts, guidePart(Vector3.new(half * 2 + 0.8, 0.8, 0.8), base * CFrame.new(0, h, 0), color))
+	-- floor chevrons, 10 studs apart before the gate, pointing on
+	local cw = math.clamp(pt.road * 0.3, 3, 8)
+	for k = 1, G.chevrons do
+		local z = k * 10
+		local at = base * Vector3.new(0, 0, z)
+		local y = (groundAt(at) or ground) - ground + 0.15
+		for _, side in { -1, 1 } do
+			local a = Vector3.new(side * cw, y, z + cw * 0.7)
+			local b = Vector3.new(0, y, z)
+			local d = b - a
+			local bar = guidePart(Vector3.new(1.1, 0.1, d.Magnitude + 1.1), base * CFrame.lookAt((a + b) / 2, b), color)
+			bar:SetAttribute("Row", k)
+			table.insert(guideFloor, bar)
+		end
+	end
+	local parent = Workspace:FindFirstChild("RaceLocal") or Workspace
+	model.Parent = parent
+end
+
+local function hideGuide()
+	guideFrame.Visible = false
+	mapNext.Visible = false
+	if guideModel then
+		clearGuide()
+	end
+end
+
+-- next gate: arrow, arch, minimap dot
+local function updateGuide(info: RaceConfig.TrackInfo?, t: number)
+	local nextCp = attr("RaceNext")
+	local finish = attr("RaceFinish") or 0
+	if not info or finish > 0 or type(nextCp) ~= "number" or not info.points[nextCp] then
+		hideGuide()
+		return
+	end
+	local n = #info.points
+	local lap = attr("RaceLap") or 1
+	local laps = attr("RaceLaps") or 1
+	local last = attr("RaceLast") or 0
+	local isFinish: boolean
+	if info.isLoop then
+		isFinish = nextCp == 1 and last ~= 0 and lap >= laps
+	else
+		isFinish = nextCp == n
+	end
+	local follow: number? = nil
+	if not isFinish then
+		if info.isLoop then
+			follow = nextCp % n + 1
+		elseif nextCp < n then
+			follow = nextCp + 1
+		end
+	end
+	local key = tostring(nextCp) .. (if isFinish then "F" else "") .. "#" .. n
+	if key ~= guideKey or not guideModel or not guideModel.Parent then
+		buildGuide(info.points[nextCp], isFinish)
+		guideKey = key
+	end
+	-- pulse: the arch breathes, the floor chevrons run towards the gate
+	local pulse = 0.5 + 0.5 * math.sin(t * 4)
+	for _, p in guideParts do
+		p.Transparency = G.archTransparency + 0.25 * pulse
+	end
+	for _, p in guideFloor do
+		local row = p:GetAttribute("Row") or 1
+		local wave = 0.5 + 0.5 * math.sin(t * 6 + row * 1.6)
+		p.Transparency = 0.25 + 0.5 * wave
+	end
+
+	-- the HUD arrow, relative to where the camera looks
+	local cam = Workspace.CurrentCamera
+	local car = RaceDrive.state.car
+	local root = car and car.PrimaryPart
+	if not cam then
+		guideFrame.Visible = false
+		return
+	end
+	local from = if root then root.Position else cam.CFrame.Position
+	local target = info.points[nextCp].pos
+	local dist = Vector3.new(target.X - from.X, 0, target.Z - from.Z).Magnitude
+	if follow and info.points[follow] and dist < G.aimAhead then
+		target = target:Lerp(info.points[follow].pos, 1 - dist / G.aimAhead)
+	end
+	local look = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+	local to = Vector3.new(target.X - from.X, 0, target.Z - from.Z)
+	if look.Magnitude > 0.01 and to.Magnitude > 0.01 then
+		look, to = look.Unit, to.Unit
+		guideArrow.Rotation = math.deg(math.atan2(look.X * to.Z - look.Z * to.X, look:Dot(to)))
+	end
+	guideFrame.Visible = true
+	local ring = guideFrame:FindFirstChildOfClass("UIStroke")
+	if ring then
+		ring.Color = if RaceDrive.state.wrongWay then COL.red elseif isFinish then COL.white else COL.gold
+	end
+
+	if mapFrame.Visible then
+		local m = toMap(info.points[nextCp].pos)
+		mapNext.Position = UDim2.fromOffset(m.X, m.Y)
+		mapNext.BackgroundColor3 = if isFinish then COL.white else COL.gold
+		mapNext.Visible = true
+	else
+		mapNext.Visible = false
+	end
+end
+
 -- ── per frame ─────────────────────────────────────────────────────────────
 
 local function setLamps(n: number, green: boolean)
@@ -530,6 +751,9 @@ local function step()
 			finishShown = false
 			mapKey = ""
 		end
+		if guideModel then
+			clearGuide()
+		end
 		return
 	end
 	gui.Enabled = true
@@ -543,22 +767,45 @@ local function step()
 	posLabel.Text = RaceConfig.place(attr("RacePos") or 1)
 	local count = attr("RaceCount") or 1
 	posSub.Text = if count <= 1 then "tijdrit" else ("van " .. count)
-	lapLabel.Text = string.format("Ronde %d/%d", lap, laps)
+	local info = RaceConfig.readInfo(ReplicatedStorage:FindFirstChild(RaceConfig.INFO))
+	if laps <= 1 and info and info.isLoop then
+		-- one lap: count the gates instead of "Ronde 1/1"
+		local n = #info.points
+		local nextCp = attr("RaceNext") or 1
+		local last = attr("RaceLast") or 0
+		local passed = 0
+		if finish > 0 or nextCp == 0 then
+			passed = n
+		elseif nextCp >= 2 then
+			passed = nextCp - 2
+		elseif last > 1 then
+			passed = n - 1
+		end
+		lapLabel.Text = if passed >= n
+			then "🏁 Gefinisht!"
+			elseif passed == n - 1 then "🏁 Nu naar de finish!"
+			else string.format("🚩 Poort %d/%d", passed + 1, n)
+	else
+		lapLabel.Text = string.format("Ronde %d/%d", lap, laps)
+	end
 	local raceTime = if type(goAt) == "number" then math.max(0, t - goAt) else 0
 	if finish > 0 then
 		raceTime = finish
 	end
 	timeLabel.Text = "⏱️ " .. RaceConfig.time(raceTime)
 	local best = attr("RaceBestLap") or 0
-	bestLabel.Text = if best > 0 then ("Beste ronde " .. RaceConfig.time(best)) else ""
+	bestLabel.Text = if best > 0 and laps > 1 then ("Beste ronde " .. RaceConfig.time(best)) else ""
 	stopButton.Visible = kind == "practice"
 
 	speedLabel.Text = tostring(RaceConfig.kmh(S.speed))
 	nitroFill.Size = UDim2.fromScale(math.clamp(S.nitro, 0, 1), 1)
 	nitroLabel.Text = if S.boosting then "🔥 BOOST!" elseif S.nitro >= 0.99 then "NITRO VOL! (Shift)" else "NITRO"
 
-	-- chip: slipstream / drift
-	if S.slipstream then
+	-- chip: route tip just after GO, slipstream / drift
+	if type(goAt) == "number" and t > goAt and t < goAt + 7 and finish == 0 then
+		chip.Text = "Volg de pijl en de gouden poortjes!"
+		chip.Visible = true
+	elseif S.slipstream then
 		chip.Text = "💨 Slipstream! Nitro laadt op"
 		chip.Visible = true
 	elseif S.drifting then
@@ -652,12 +899,12 @@ local function step()
 		bannerSub.TextColor3 = COL.white
 	end
 
-	local info = RaceConfig.readInfo(ReplicatedStorage:FindFirstChild(RaceConfig.INFO))
 	mapFrame.Visible = info ~= nil and #info.points > 1
 	if info and #info.points > 1 then
 		drawMap(info)
 		updateDots()
 	end
+	updateGuide(info, t)
 end
 
 local function onEvent(kind: string, data: any)

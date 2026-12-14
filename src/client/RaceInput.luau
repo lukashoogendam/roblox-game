@@ -6,17 +6,21 @@
 --   gamepad:  R2 gas, L2 brake, left stick steer, X drift, A nitro, Y reset
 --   touch:    big on-screen buttons (steer left/right, gas, brake, drift, nitro, reset)
 -- If the Input Action System is not available, keys are polled with UserInputService instead.
+-- Keys and touch buttons are digital (-1/0/1); RaceDrive turns the wheel towards them at a limited rate
+-- (RaceConfig.Car.steerIn/steerOut), so they never snap to full lock.
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 
 local ModeShared = require(game:GetService("ReplicatedStorage").Shared.ModeShared)
+local RaceConfig = require(game:GetService("ReplicatedStorage").Shared.RaceConfig)
 
 local RaceInput = {}
 
 export type State = { throttle: number, brake: number, steer: number, handbrake: boolean, nitro: boolean }
 
 local COL = ModeShared.COLORS
+local C = RaceConfig.Car
 local player = Players.LocalPlayer
 
 local context: InputContext? = nil
@@ -161,11 +165,12 @@ function RaceInput.read(): State
 			nitro = down(K.LeftShift) + down(K.RightShift) > 0,
 		}
 	end
+	-- gamepad stick: deadzone, then a gentle curve (half stick = about a third of the wheel) for fine corrections
 	local stick = get("SteerStick")
 	local stickX = if typeof(stick) == "Vector2" then stick.X else 0
-	if math.abs(stickX) < 0.12 then
-		stickX = 0
-	end
+	local dz = C.stickDeadzone
+	local mag = math.clamp((math.abs(stickX) - dz) / (1 - dz), 0, 1)
+	stickX = math.sign(stickX) * mag ^ C.stickCurve
 	local steer = num(get("Steer")) + stickX + num(get("TouchRight")) - num(get("TouchLeft"))
 	return {
 		throttle = math.clamp(math.max(math.abs(num(get("Throttle"))), num(get("TouchGas"))), 0, 1),

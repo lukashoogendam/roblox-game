@@ -1,8 +1,11 @@
 --!strict
--- All-time best race times per track: an OrderedDataStore per track ("SVC08_RaceBest_v1_<track>") with keys
--- "User_<UserId>" (RTBF-friendly) and the time in milliseconds (lower is better). A board next to the start grid
--- (a Part made at runtime, not in the map build) shows the top 10. In Studio without API access the times live in
--- memory for the session only.
+-- All-time best race times per track format: an OrderedDataStore per board ("SVC08_RaceBest_v2_<key>", the total
+-- race time) and one for the fastest single lap ("SVC08_RaceLap_v2_<key>"), keys "User_<UserId>" (RTBF-friendly)
+-- and the time in milliseconds (lower is better). The board key (Leaderboard.key) is the track name plus the lap
+-- count and the lap length in metres, so a new route, a longer/shorter loop or another lap count starts fresh
+-- stores by itself (v2: the 1-lap format; the old 3-lap v1 times are no longer shown). A board next to the start
+-- grid (a Part made at runtime, not in the map build) shows the top 10 race times, plus the fastest lap when a
+-- race has more than one lap. In Studio without API access the times live in memory for the session only.
 
 local DataStoreService = game:GetService("DataStoreService")
 local Players = game:GetService("Players")
@@ -13,7 +16,8 @@ local RaceConfig = require(ReplicatedStorage.Shared.RaceConfig)
 
 local Leaderboard = {}
 
-local PREFIX = "SVC08_RaceBest_v1_"
+local PREFIX = "SVC08_RaceBest_v2_" -- total race time
+local LAP_PREFIX = "SVC08_RaceLap_v2_" -- fastest single lap
 local KEY = "User_"
 local TOP = 10
 local COL = ModeShared.COLORS
@@ -21,23 +25,37 @@ local COL = ModeShared.COLORS
 type Entry = { userId: number, ms: number }
 
 local stores: { [string]: OrderedDataStore | false } = {}
-local memory: { [string]: { [number]: number } } = {} -- track -> userId -> ms (session cache and Studio fallback)
+local memory: { [string]: { [number]: number } } = {} -- store name -> userId -> ms (session cache, Studio fallback)
 local names: { [number]: string } = {}
 local board: Part? = nil
-local boardTrack = ""
+local boardTrack = "" -- board key (Leaderboard.key)
+local boardName = "" -- track name shown on the board
+local boardLaps = 1
 local rows: { TextLabel } = {}
 local titleLabel: TextLabel? = nil
+local lapLabel: TextLabel? = nil
 
-local function storeFor(track: string): OrderedDataStore?
-	local s = stores[track]
+-- data store name for a board key: PREFIX or LAP_PREFIX plus the key (already safe, see Leaderboard.key)
+local function storeName(prefix: string, key: string): string
+	return prefix .. key
+end
+
+-- board key of a track format: name without spaces/punctuation, lap count and lap length (metres), e.g.
+-- "Clubronde_1x1592"; times on a different format never mix
+function Leaderboard.key(track: string, laps: number, lengthStuds: number): string
+	local safe = string.sub((string.gsub(track, "[^%w]", "")), 1, 20)
+	return string.format("%s_%dx%d", safe, laps, math.floor(lengthStuds / RaceConfig.STUDS_PER_METRE + 0.5))
+end
+
+local function storeFor(name: string): OrderedDataStore?
+	local s = stores[name]
 	if s ~= nil then
 		return s or nil
 	end
-	local safe = string.gsub(track, "[^%w]", "")
 	local ok, res = pcall(function()
-		return DataStoreService:GetOrderedDataStore(PREFIX .. string.sub(safe, 1, 30))
+		return DataStoreService:GetOrderedDataStore(name)
 	end)
-	stores[track] = if ok then res else false
+	stores[name] = if ok then res else false
 	return if ok then res else nil
 end
 
@@ -59,13 +77,12 @@ local function nameOf(userId: number): string
 	return n
 end
 
--- the player's all-time best on this track in seconds, or nil
-function Leaderboard.best(p: Player, track: string): number?
-	local mem = memory[track]
+local function bestIn(name: string, p: Player): number?
+	local mem = memory[name]
 	if mem and mem[p.UserId] then
 		return mem[p.UserId] / 1000
 	end
-	local store = storeFor(track)
+	local store = storeFor(name)
 	if not store then
 		return nil
 	end
@@ -73,25 +90,24 @@ function Leaderboard.best(p: Player, track: string): number?
 		return store:GetAsync(KEY .. p.UserId)
 	end)
 	if ok and type(v) == "number" then
-		memory[track] = memory[track] or {}
-		memory[track][p.UserId] = v
+		memory[name] = memory[name] or {}
+		memory[name][p.UserId] = v
 		return v / 1000
 	end
 	return nil
 end
 
--- record a finish; returns true when it beats the player's own best (yields)
-function Leaderboard.submit(p: Player, track: string, seconds: number): boolean
+local function submitIn(name: string, p: Player, seconds: number): boolean
 	local ms = math.floor(seconds * 1000 + 0.5)
 	if ms <= 0 then
 		return false
 	end
-	local before = Leaderboard.best(p, track)
+	local before = bestIn(name, p)
 	local improved = before == nil or ms < math.floor(before * 1000 + 0.5)
 	if improved then
-		memory[track] = memory[track] or {}
-		memory[track][p.UserId] = ms
-		local store = storeFor(track)
+		memory[name] = memory[name] or {}
+		memory[name][p.UserId] = ms
+		local store = storeFor(name)
 		if store then
 			local ok, err = pcall(function()
 				store:UpdateAsync(KEY .. p.UserId, function(old: number?)
@@ -110,12 +126,27 @@ function Leaderboard.submit(p: Player, track: string, seconds: number): boolean
 	return improved
 end
 
-local function top(track: string): { Entry }
+-- the player's all-time best race time on this board (key) in seconds, or nil (yields)
+function Leaderboard.best(p: Player, key: string): number?
+	return bestIn(storeName(PREFIX, key), p)
+end
+
+-- record a finished race (total time) on a board (key); returns true when it beats the player's own best (yields)
+function Leaderboard.submit(p: Player, key: string, seconds: number): boolean
+	return submitIn(storeName(PREFIX, key), p, seconds)
+end
+
+-- record a lap time; returns true when it is the player's fastest lap ever on this board (yields)
+function Leaderboard.submitLap(p: Player, key: string, seconds: number): boolean
+	return submitIn(storeName(LAP_PREFIX, key), p, seconds)
+end
+
+local function top(name: string, count: number): { Entry }
 	local merged: { [number]: number } = {}
-	local store = storeFor(track)
+	local store = storeFor(name)
 	if store then
 		local ok, pages = pcall(function()
-			return store:GetSortedAsync(true, TOP)
+			return store:GetSortedAsync(true, count)
 		end)
 		if ok and pages then
 			for _, item in (pages :: DataStorePages):GetCurrentPage() do
@@ -126,7 +157,7 @@ local function top(track: string): { Entry }
 			end
 		end
 	end
-	for id, ms in memory[track] or {} do
+	for id, ms in memory[name] or {} do
 		if not merged[id] or ms < merged[id] then
 			merged[id] = ms
 		end
@@ -138,24 +169,45 @@ local function top(track: string): { Entry }
 	table.sort(list, function(a, b)
 		return a.ms < b.ms
 	end)
-	while #list > TOP do
+	while #list > count do
 		table.remove(list)
 	end
 	return list
 end
 
--- (re)build the board beside the grid of `track`
-function Leaderboard.place(track: string, slot1: CFrame, firstCP: CFrame, roadWidth: number)
+-- (re)build the board beside the grid of `track`: at `marker` (ground position, LookVector = the way the face
+-- looks) when the track model has one, else on the verge to the right of the start/finish line facing the grid
+function Leaderboard.place(
+	track: string,
+	key: string,
+	laps: number,
+	slot1: CFrame,
+	firstCP: CFrame,
+	roadWidth: number,
+	marker: CFrame?
+)
 	if board then
 		board:Destroy()
 		board = nil
 	end
-	boardTrack = track
-	-- beside the road, a little behind the first grid slot, facing the cars on the grid
-	local side = firstCP.RightVector
-	local dir = Vector3.new(firstCP.LookVector.X, 0, firstCP.LookVector.Z).Unit
-	local base = Vector3.new(firstCP.Position.X, slot1.Position.Y, firstCP.Position.Z)
-	local pos = base + side * (roadWidth / 2 + 14) - dir * 6 + Vector3.new(0, 9, 0)
+	boardTrack = key
+	boardName = track
+	boardLaps = laps
+	local pos: Vector3
+	local face: Vector3 -- the way the board's face looks
+	if marker then
+		pos = marker.Position + Vector3.new(0, 9, 0)
+		face = Vector3.new(marker.LookVector.X, 0, marker.LookVector.Z)
+	else
+		local side = firstCP.RightVector
+		local dir = Vector3.new(firstCP.LookVector.X, 0, firstCP.LookVector.Z)
+		local base = Vector3.new(firstCP.Position.X, slot1.Position.Y, firstCP.Position.Z)
+		pos = base + side * (roadWidth / 2 + 9) - dir.Unit * 6 + Vector3.new(0, 9, 0)
+		face = -dir -- towards the approaching cars
+	end
+	if face.Magnitude < 0.1 then
+		face = Vector3.new(0, 0, 1)
+	end
 	local params = RaycastParams.new()
 	local carFolder = workspace:FindFirstChild(RaceConfig.CARS)
 	params.FilterDescendantsInstances = if carFolder then { carFolder } else {}
@@ -165,8 +217,8 @@ function Leaderboard.place(track: string, slot1: CFrame, firstCP: CFrame, roadWi
 	end
 	local p = Instance.new("Part")
 	p.Name = "RaceRecords"
-	p.Size = Vector3.new(16, 11, 0.6)
-	p.CFrame = CFrame.lookAt(pos, pos - dir) -- front face towards the approaching cars
+	p.Size = Vector3.new(16, 12, 0.6)
+	p.CFrame = CFrame.lookAlong(pos, face.Unit)
 	p.Anchored = true
 	p.CanCollide = false
 	p.CanTouch = false
@@ -177,7 +229,7 @@ function Leaderboard.place(track: string, slot1: CFrame, firstCP: CFrame, roadWi
 		local post = Instance.new("Part")
 		post.Name = "Post"
 		post.Size = Vector3.new(0.5, 9, 0.5)
-		post.CFrame = p.CFrame * CFrame.new(sx * 7, -9.5, 0)
+		post.CFrame = p.CFrame * CFrame.new(sx * 7, -10, 0)
 		post.Anchored = true
 		post.CanCollide = false
 		post.CanQuery = false
@@ -186,7 +238,7 @@ function Leaderboard.place(track: string, slot1: CFrame, firstCP: CFrame, roadWi
 	end
 	local gui = Instance.new("SurfaceGui")
 	gui.Face = Enum.NormalId.Front
-	gui.CanvasSize = Vector2.new(640, 440)
+	gui.CanvasSize = Vector2.new(640, 480)
 	gui.LightInfluence = 0.2
 	gui.Parent = p
 	local bg = Instance.new("Frame")
@@ -214,7 +266,7 @@ function Leaderboard.place(track: string, slot1: CFrame, firstCP: CFrame, roadWi
 	sub.TextColor3 = COL.gold
 	sub.Font = Enum.Font.GothamBold
 	sub.TextScaled = true
-	sub.Text = track
+	sub.Text = boardName
 	sub.Parent = bg
 	titleLabel = sub
 	table.clear(rows)
@@ -231,6 +283,17 @@ function Leaderboard.place(track: string, slot1: CFrame, firstCP: CFrame, roadWi
 		row.Parent = bg
 		table.insert(rows, row)
 	end
+	local lap = Instance.new("TextLabel")
+	lap.Position = UDim2.fromOffset(24, 108 + TOP * 32 + 8)
+	lap.Size = UDim2.new(1, -48, 0, 30)
+	lap.BackgroundTransparency = 1
+	lap.TextColor3 = COL.gold
+	lap.Font = Enum.Font.GothamBlack
+	lap.TextScaled = true
+	lap.TextXAlignment = Enum.TextXAlignment.Left
+	lap.Text = ""
+	lap.Parent = bg
+	lapLabel = lap
 	p.Parent = workspace
 	board = p
 	task.spawn(Leaderboard.refresh)
@@ -240,9 +303,22 @@ function Leaderboard.refresh()
 	if not board or boardTrack == "" then
 		return
 	end
-	local list = top(boardTrack)
+	local track = boardTrack
+	local list = top(storeName(PREFIX, track), TOP)
+	local laps: { Entry } = if boardLaps > 1 then top(storeName(LAP_PREFIX, track), 1) else {}
+	if track ~= boardTrack then
+		return -- the track changed while this was loading
+	end
 	if titleLabel then
-		titleLabel.Text = boardTrack
+		titleLabel.Text = if boardLaps > 1
+			then string.format("%s  •  %d rondjes", boardName, boardLaps)
+			else boardName .. "  •  1 rondje"
+	end
+	if lapLabel then
+		local best = laps[1]
+		lapLabel.Text = if best
+			then string.format("⚡ Snelste ronde: %s  %s", RaceConfig.time(best.ms / 1000), nameOf(best.userId))
+			else ""
 	end
 	for i, row in rows do
 		local e = list[i]

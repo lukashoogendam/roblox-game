@@ -400,13 +400,25 @@ local function buildStall(root: Instance, x: number, y: number, dx: number, dy: 
 end
 
 -- Builds both by the tree at map (tx, ty), along the unit map direction (dx, dy) away from the tree:
--- the delivery ring 7 m out, the stall 13.5 m out. Returns blocker boxes (metres) for the vegetation pass.
-function Kerstwinkel.Build(root: Instance, tx: number, ty: number, dx: number, dy: number): { Geo.Box }
+-- the delivery ring 7 m out, the stall 13.5 m out, or `stall` = { dx, dy, metres } from the tree when given (front
+-- towards the tree). Returns blocker boxes (metres) for the vegetation pass.
+function Kerstwinkel.Build(
+	root: Instance,
+	tx: number,
+	ty: number,
+	dx: number,
+	dy: number,
+	stall: { number }?
+): { Geo.Box }
 	local px, py = tx + dx * 7, ty + dy * 7
-	local sx, sy = tx + dx * 13.5, ty + dy * 13.5
+	local sdx, sdy, sd = dx, dy, 13.5
+	if stall then
+		sdx, sdy, sd = stall[1], stall[2], stall[3]
+	end
+	local sx, sy = tx + sdx * sd, ty + sdy * sd
 	buildDelivery(root, px, py, dx, dy, 7 * Geo.S)
-	buildStall(root, sx, sy, dx, dy)
-	local a = math.atan2(dy, dx)
+	buildStall(root, sx, sy, sdx, sdy)
+	local a = math.atan2(sdy, sdx)
 	return {
 		{ cx = px, cy = py, L = 6, W = 6, a = 0 },
 		{ cx = sx, cy = sy, L = 4, W = 6.5, a = a },

@@ -2,6 +2,8 @@
 -- One race on the track: puts every racer in a car on the grid, counts down (cars held still), times laps and
 -- checks checkpoints, ranks live positions, and ends when everybody finished, the others ran out of time after the
 -- winner, or the time limit hit. Used by the Modes race (Modes/Race.luau) and the free practice pad (Race/init).
+-- On a loop the grid stands behind CP001 (the start/finish line): crossing it at the start opens lap 1, every
+-- later crossing ends a lap (see Track.sequence).
 --
 --   local s = Session.new(track, { players = {...}, kind = "race", ... })
 --   local ranking = s:run()   -- yields until the race is over
@@ -21,8 +23,8 @@ local TrackMod = require(script.Parent.Track)
 local Session = {}
 Session.__index = Session
 
-local CROSS_MARGIN = 12 -- studs beyond the checkpoint's half width that still count
-local SKIP_FORGIVE = 45 -- passed this close to a missed checkpoint: it counts anyway
+local CROSS_MARGIN = RaceConfig.Gates.crossMargin -- studs beyond the checkpoint's half width that still count
+local SKIP_FORGIVE = RaceConfig.Gates.skipForgive -- passed this close to a missed checkpoint: it counts anyway
 local TELEPORT = 120 -- studs in one step: a reset, not driving
 local PREP = 4 -- seconds on the grid before the lights start (livery picking, streaming in)
 
@@ -512,14 +514,11 @@ function Session.run(self: Session): { Ranked }
 			end
 			if self.opts.onStatus and list[1] then
 				local lead = self.byPlayer[list[1].player]
+				local lapText = if self.seq.laps > 1
+					then string.format("  •  ronde %d/%d", math.min(lead.lap, self.seq.laps), self.seq.laps)
+					else ""
 				self.opts.onStatus(
-					string.format(
-						"🏁 Koploper: %s  •  ronde %d/%d  •  %s",
-						list[1].name,
-						math.min(lead.lap, self.seq.laps),
-						self.seq.laps,
-						RaceConfig.time(t - self.goAt)
-					)
+					string.format("🏁 Koploper: %s%s  •  %s", list[1].name, lapText, RaceConfig.time(t - self.goAt))
 				)
 			end
 		end

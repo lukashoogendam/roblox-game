@@ -43,6 +43,9 @@ local SAFE_FROM_TREE = 4.3 -- metres from the tree's centre towards the statue: 
 local SNOWMEN: { Geo.Pt } = { { -104, 90 }, { -84, 40 }, { -66, 76 }, { -92, 22 }, { -54, 92 } }
 local LAUNCH_NEAR = { -70, 81.5 } -- metres: SVC Obby launch pad, open snow between the clubhouse front and the car park
 local SHOP_DIR = { 0, 1 } -- Kerstwinkel + delivery ring: north of the tree (open grass), away from the safe and statue
+-- Kerstwinkel stall: NE of the delivery ring (unit direction from the tree, metres), clear of Van Brienenlaan's brick
+-- lane north of the tree, which is the race road
+local STALL_AT = { 0.41, 0.91, 11.6 }
 
 local DEFAULT_BOARDS = {
 	"SVC '08",
@@ -71,10 +74,11 @@ end
 
 local function buildWater(terrain: Terrain, polys: { { Geo.Pt } })
 	local cell = 4 / S
-	local lim = GROUND_HALF - 4
-	for y = -lim, lim, cell do
+	local lim = GROUND_HALF - 4 -- lim * S is a multiple of 4: cell centres half a cell in sit on the voxel centres
+	-- (a block straddling the 4-stud voxels leaves them part-filled, and thin part-filled water renders as blobs)
+	for y = -lim + cell / 2, lim, cell do
 		local runStart: number? = nil
-		local x = -lim
+		local x = -lim + cell / 2
 		while x <= lim + cell do
 			local wet = false
 			if x <= lim then
@@ -102,6 +106,44 @@ local function buildWater(terrain: Terrain, polys: { { Geo.Pt } })
 			x += cell
 		end
 	end
+end
+
+-- Trees whose trunk foot ended up above a ditch bank (the water carved after the trees were placed rounds the bank
+-- off next to the trunk): sink the tree to the lowest ground right around its trunk, so none floats.
+local TREE_SINK = 0.4 -- studs below the ground at the trunk (Vegetation/RaceScenery place trees with this sink)
+local function settleTrees(root: Instance): number
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Include
+	rp.FilterDescendantsInstances = { workspace.Terrain }
+	local function ground(p: Vector3): number?
+		local r = workspace:Raycast(p + Vector3.new(0, 40, 0), Vector3.new(0, -80, 0), rp)
+		return r and r.Position.Y
+	end
+	local n = 0
+	for _, d in root:GetDescendants() do
+		local m = d.Parent
+		if d.Name ~= "TrunkCollider" or not (m and m:IsA("Model")) or m.Name == "StreetLight" then
+			continue
+		end
+		local at = m:GetPivot().Position
+		local low = ground(at)
+		if not low then
+			continue
+		end
+		for k = 0, 5 do
+			local a = k * math.pi / 3
+			local g = ground(at + Vector3.new(math.cos(a), 0, math.sin(a)) * 1.5)
+			if g then
+				low = math.min(low, g)
+			end
+		end
+		local drop = at.Y - TREE_SINK - low
+		if drop > 0.3 then
+			m:PivotTo(m:GetPivot() - Vector3.new(0, math.min(drop, 3), 0))
+			n += 1
+		end
+	end
+	return n
 end
 
 -- ── pitches ───────────────────────────────────────────────────────────────
@@ -704,7 +746,7 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 	table.insert(blockers, safeBox)
 	table.insert(fixed, safeBox)
 	-- Cadeautjesjacht: delivery ring and Kerstwinkel market stall on the open grass north of the tree
-	for _, bl in Kerstwinkel.Build(root, tx, ty, SHOP_DIR[1], SHOP_DIR[2]) do
+	for _, bl in Kerstwinkel.Build(root, tx, ty, SHOP_DIR[1], SHOP_DIR[2], STALL_AT) do
 		table.insert(blockers, bl)
 		table.insert(fixed, bl)
 	end
@@ -753,6 +795,21 @@ function MapBuilder.Build(data: { Feature }, options: { [string]: any }?): strin
 	local vegSummary = Vegetation.Build(root, vegCtx, islands)
 	local perfSummary = optimise(root)
 	print(require(script.Parent.RaceTrack).Build(root)) -- race track on the real roads (own terrain + parts)
+	-- roadside scenery along the circuit, outside the race road it reads from ClubMap.RaceTrack.Surface (own terrain
+	-- for the SE corner + parts); a failure here must not stop the rest of the map
+	local sceneryOk, sceneryResult = pcall(function()
+		return require(script.Parent.RaceScenery).Build(root)
+	end)
+	if sceneryOk then
+		print(sceneryResult)
+	else
+		warn("RaceScenery failed: " .. tostring(sceneryResult))
+	end
+
+	local settled = settleTrees(root)
+	if settled > 0 then
+		print(string.format("Trees: %d lowered onto a ditch bank", settled))
+	end
 
 	-- SVC Obby high above the club (its own Workspace folder, so the performance pass above leaves it alone);
 	-- built last so its launch pad can look for a spot clear of everything else

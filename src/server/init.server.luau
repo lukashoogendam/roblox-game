@@ -2,7 +2,7 @@
 -- Server entry point. The map is built at edit time (ServerStorage.Build); this makes its vehicles rideable
 -- and runs the gift safe under the Christmas tree, game modes, the Dribbelparcours, the always-on
 -- Cadeautjesjacht, the SVC Obby
--- and the race service (Race door Wassenaar: free practice pad, records board, race sessions).
+-- and the race service (Clubronde: free practice pad, records board, race sessions).
 
 local GiftSafe = require(script.GiftSafe)
 local Vehicles = require(script.Vehicles)

@@ -18,9 +18,11 @@ export type Track = {
 	length: number,
 	cps: { CFrame },
 	sizes: { Vector3 },
+	roads: { number }, -- road width at each checkpoint (the gate part's RoadWidth attribute, else its width - 18)
 	grid: { CFrame },
 	surface: Instance?,
 	lowest: number, -- lowest checkpoint Y: falling far below it means off the world
+	board: CFrame?, -- where the records board stands (the model's optional RecordsBoard marker)
 }
 
 -- Order to cross the checkpoints in. `seq[k]` is the checkpoint index needed k-th; `lapEnd[k]` is true when
@@ -57,6 +59,19 @@ local function numbered(folder: Instance?, prefix: string): { BasePart }
 	return list
 end
 
+-- the optional RecordsBoard marker: a BasePart, Attachment or CFrameValue anywhere in the track model
+local function boardMarker(m: Model): CFrame?
+	local mark = m:FindFirstChild("RecordsBoard", true)
+	if mark and mark:IsA("BasePart") then
+		return mark.CFrame
+	elseif mark and mark:IsA("Attachment") then
+		return mark.WorldCFrame
+	elseif mark and mark:IsA("CFrameValue") then
+		return mark.Value
+	end
+	return nil
+end
+
 function Track.load(): Track?
 	local m = findModel()
 	if not m then
@@ -78,11 +93,13 @@ function Track.load(): Track?
 			table.insert(grid, s.WorldCFrame)
 		end
 	end
-	local cps, sizes = {}, {}
+	local cps, sizes, roads = {}, {}, {}
 	local lowest = math.huge
 	for _, p in cpParts do
 		table.insert(cps, p.CFrame)
 		table.insert(sizes, p.Size)
+		local rw = p:GetAttribute("RoadWidth")
+		table.insert(roads, if type(rw) == "number" then rw else math.max(p.Size.X - 18, 12))
 		lowest = math.min(lowest, p.Position.Y)
 	end
 	if #grid == 0 then
@@ -93,19 +110,25 @@ function Track.load(): Track?
 			table.insert(grid, cf * CFrame.new((col - 0.5) * 9, 0, 20 + row * 18))
 		end
 	end
+	local isLoop = m:GetAttribute("IsLoop") == true
 	local laps = m:GetAttribute("Laps")
+	if type(laps) ~= "number" then
+		laps = if isLoop then RaceConfig.DEFAULT_LAPS else 1
+	end
 	local length = m:GetAttribute("LengthStuds")
 	return {
 		model = m,
-		name = tostring(m:GetAttribute("TrackName") or "Circuit"),
-		laps = math.clamp(math.floor(if type(laps) == "number" then laps else 1), 1, 20),
-		isLoop = m:GetAttribute("IsLoop") == true,
+		name = tostring(m:GetAttribute("TrackName") or "Clubronde"),
+		laps = math.clamp(math.floor(laps :: number), 1, 20),
+		isLoop = isLoop,
 		length = if type(length) == "number" then length else 0,
 		cps = cps,
 		sizes = sizes,
+		roads = roads,
 		grid = grid,
 		surface = m:FindFirstChild("Surface"),
 		lowest = lowest,
+		board = boardMarker(m),
 	}
 end
 
@@ -166,6 +189,7 @@ function Track.publish(t: Track?)
 			math.floor(l.X * 1000) / 1000,
 			math.floor(l.Z * 1000) / 1000,
 			math.floor(t.sizes[i].X),
+			math.floor(t.roads[i] * 10) / 10,
 		})
 	end
 	f:SetAttribute("Name", t.name)
