@@ -8,7 +8,8 @@
 --     end)
 --
 -- Stored props are Models whose pivot sits at the foot of the object (upright, ground contact), with optional
--- attributes: Height (studs at stored scale), TrunkRadius (for trees: the invisible trunk collider).
+-- attributes: Height (studs at stored scale), TrunkRadius (for trees: the invisible trunk collider). Tree meshes
+-- whose trunk foot is not at the pivot are corrected at placement time (TRUNKS below), not in the place.
 -- Placing a prop: clone, scale to the requested size, anchor, set collision/shadows, and put its lowest point
 -- on the target CFrame (which carries the position on the ground and the yaw).
 
@@ -30,7 +31,22 @@ export type Options = {
 	name: string?, -- instance name of the clone (default: the prop name)
 }
 
-type Info = { src: Model, h: number, w: number, bottom: number, size: Vector3 }
+type Trunk = { base: number, x: number, z: number }
+type Info = { src: Model, h: number, w: number, bottom: number, size: Vector3, trunk: Trunk? }
+
+-- Tree meshes whose trunk is not where the stored pivot says (measured in Studio on a precise collision copy of
+-- each mesh, stored-model studs at the stored height `h`; pivot space): `base` = height of the trunk foot above
+-- the bounding-box bottom (the frosted tree's long root tips hang ~5 studs below its trunk, so a tree stood on
+-- its lowest point floats), `x`/`z` = where the trunk stands relative to the pivot. Placing such a prop puts the
+-- trunk foot, not the box bottom, on the target and the trunk, not the pivot, on its x/z; the placed model's
+-- pivot is then the ground point under the trunk. Keyed by mesh id, so copies (TreeYoung*) share the numbers.
+local TRUNKS: { [string]: { h: number, base: number, x: number, z: number } } = {
+	["rbxassetid://740991432"] = { h = 36, base = 0, x = 4.25, z = -0.9 }, -- TreeBare1 (trunk off-centre)
+	["rbxassetid://6817666223"] = { h = 36, base = 5.5, x = 0.1, z = -0.1 }, -- TreeBare2, frosted (root tips)
+	["rbxassetid://96994005086260"] = { h = 36, base = 0, x = 0.55, z = 0.05 }, -- TreeBare3 / TreeYoung2
+	["rbxassetid://591111961"] = { h = 30, base = 1.5, x = -1.6, z = -1.5 }, -- TreeBare4 / TreeYoung1 (tilted)
+	["rbxassetid://85438321194998"] = { h = 36, base = 0, x = -0.15, z = -0.3 }, -- TreeConifer3
+}
 
 local cache: { [string]: Info | false } = {}
 local variantCache: { [string]: { string } } = {}
@@ -60,6 +76,12 @@ local function info(name: string): Info?
 		size = size,
 		bottom = rel.Y - size.Y / 2,
 	}
+	local mesh = src:FindFirstChildWhichIsA("MeshPart", true)
+	local cal = mesh and TRUNKS[mesh.MeshId]
+	if cal then
+		local f = size.Y / cal.h -- the stored model may have been rescaled since it was measured
+		i.trunk = { base = cal.base * f, x = cal.x * f, z = cal.z * f }
+	end
 	cache[name] = i
 	return i
 end
@@ -127,7 +149,9 @@ function PropModels.place(parent: Instance, name: string, at: CFrame, opts: Opti
 	local o: Options = opts or {}
 	local k = o.scale or 1
 	if o.height then
-		k *= o.height / i.h
+		-- a tree sunk to its trunk foot keeps the requested height above the ground
+		local buried = if i.trunk and not (o.centre or o.fit) then i.trunk.base else 0
+		k *= o.height / (i.h - buried)
 	elseif o.width then
 		k *= o.width / i.w
 	end
@@ -189,20 +213,27 @@ function PropModels.place(parent: Instance, name: string, at: CFrame, opts: Opti
 	end
 	k *= fitY
 	local lift = if o.centre then -(i.bottom + i.h / 2) * k else -i.bottom * k - (o.sink or 0)
-	m:PivotTo(at * CFrame.new(0, lift, 0))
+	local trunk = if o.centre or o.fit then nil else i.trunk
+	if trunk then
+		-- trunk foot on the ground (minus the sink) and the trunk itself on `at`; the pivot follows the trunk
+		m:PivotTo(at * CFrame.new(-trunk.x * k, lift - trunk.base * k, -trunk.z * k))
+		m.WorldPivot = at
+	else
+		m:PivotTo(at * CFrame.new(0, lift, 0))
+	end
 	if o.collider == "trunk" then
 		local r = (i.src:GetAttribute("TrunkRadius") :: number? or i.h * 0.03) * k
 		local h = i.h * k * 0.3
-		local trunk = Instance.new("Part")
-		trunk.Name = "TrunkCollider"
-		trunk.Shape = Enum.PartType.Cylinder
-		trunk.Size = Vector3.new(h, r * 2, r * 2)
-		trunk.CFrame = at * CFrame.new(0, h / 2, 0) * CFrame.Angles(0, 0, math.pi / 2)
-		trunk.Anchored = true
-		trunk.Transparency = 1
-		trunk.CastShadow = false
-		trunk.CanTouch = false
-		trunk.Parent = m
+		local col = Instance.new("Part")
+		col.Name = "TrunkCollider"
+		col.Shape = Enum.PartType.Cylinder
+		col.Size = Vector3.new(h, r * 2, r * 2)
+		col.CFrame = at * CFrame.new(0, h / 2, 0) * CFrame.Angles(0, 0, math.pi / 2)
+		col.Anchored = true
+		col.Transparency = 1
+		col.CastShadow = false
+		col.CanTouch = false
+		col.Parent = m
 	end
 	m.Parent = parent
 	return m

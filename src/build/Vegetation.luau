@@ -40,6 +40,10 @@ local HEDGE_BAND = 1.3 -- metres: hedge depth along the kerb of wide beds
 local BED_TOP = 0.6 -- studs, PlantingIsland bed top (Site)
 local CONIFER_SHARE = 0.18
 local REGISTER_CLEAR = 4 -- metres: woodland fill keeps this far from a registered tree
+-- metres from the trunk centre to paving, kerbs and other built footprints (the trunk itself is ~0.5 m thick on
+-- a mature tree, so the bark stays off the path; PropModels puts the trunk, not the mesh pivot, on the point)
+local TRUNK_CLEAR = 0.8
+local YOUNG_CLEAR = 0.4
 
 -- explicit keep-outs (metres): x, y, radius
 local KEEP_OUT: { { number } } = {
@@ -136,6 +140,9 @@ local function buildBare(parent: Instance, x: number, y: number, h: number, full
 	end
 	-- faint frosted crown: reads as a haze of snowy twigs in front of the branches
 	ball(m, "Twigs", top + Vector3.new(0, h * 0.26 * S, 0), h * 0.6 * S, FROST, 0.8)
+	-- pivot on the trunk foot (like the mesh trees), not the box centre: the race road clearance and the
+	-- scenery tree checks go by the pivot
+	m.WorldPivot = CFrame.new(base)
 	return m
 end
 
@@ -595,14 +602,14 @@ function Vegetation.Build(root: Instance, ctx: Context, islandsFolder: Instance?
 		local island = chk.islandOf(x, y)
 		if island and polyArea(island) > HEDGE_ISLAND_MAX then
 			-- a wide grass verge with a kerb: mature trees, like the rest of the register
-			if chk.blocked(x, y, 0.4, false) then
+			if chk.blocked(x, y, TRUNK_CLEAR, false) then
 				counts.skipped += 1
 				continue
 			end
 			local kind = buildTree(treeFolder, x, y, "register", coniferOk(x, y))
 			counts[kind] += 1
 		elseif island then
-			if chk.blocked(x, y, 0.3, false) then
+			if chk.blocked(x, y, YOUNG_CLEAR, false) then
 				counts.skipped += 1
 				continue
 			end
@@ -610,12 +617,14 @@ function Vegetation.Build(root: Instance, ctx: Context, islandsFolder: Instance?
 			buildTree(treeFolder, x, y, "young", false)
 			counts.young += 1
 		else
-			if chk.blocked(x, y, 0.4, false) or ctx.covers(x, y, 0.4) then
+			local inCarPark = x > CARPARK[1] and x < CARPARK[2] and y > CARPARK[3] and y < CARPARK[4]
+			local young = inCarPark and ctx.covers(x, y, 3)
+			local clear = if young then YOUNG_CLEAR else TRUNK_CLEAR
+			if chk.blocked(x, y, clear, false) or ctx.covers(x, y, clear) then
 				counts.skipped += 1
 				continue
 			end
-			local inCarPark = x > CARPARK[1] and x < CARPARK[2] and y > CARPARK[3] and y < CARPARK[4]
-			if inCarPark and ctx.covers(x, y, 3) then
+			if young then
 				-- the young trees planted in rows along the car-park aisles (photos)
 				buildTree(treeFolder, x, y, "young", false)
 				counts.young += 1
@@ -650,7 +659,7 @@ function Vegetation.Build(root: Instance, ctx: Context, islandsFolder: Instance?
 					end
 				end
 			end
-			if not chk.blocked(cx, cy, 0.3, false) then
+			if not chk.blocked(cx, cy, YOUNG_CLEAR, false) then
 				buildTree(treeFolder, cx, cy, "young", false)
 				counts.young += 1
 				remember(cx, cy)
